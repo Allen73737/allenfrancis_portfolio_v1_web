@@ -64,7 +64,7 @@ const once = (name: string, load: () => Promise<unknown>) => {
   return fetched.get(name)!;
 };
 /** Waits for surfaces to arrive. */
-const need = (...names: string[]) =>
+export const need = (...names: string[]) =>
   Promise.all(
     names.map((name) =>
       once(name, async () => {
@@ -432,7 +432,7 @@ function tileUp(geometry: T.BufferGeometry, x: number, y: number) {
 }
 
 /* ---------- Props ---------- */
-function makeBuddy() {
+export function makeBuddy() {
   const group = new T.Group(),
     head = new T.Group();
   const cream = gloss(CREAM, 0.24),
