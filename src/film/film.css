@@ -1,0 +1,923 @@
+@font-face {
+  font-family: "Mona Sans";
+  src: url("@fontsource-variable/mona-sans/files/mona-sans-latin-standard-normal.woff2");
+  font-weight: 200 900;
+  font-stretch: 75% 125%;
+  font-display: swap;
+}
+html.filming body {
+  overflow: visible;
+  overflow-x: clip;
+}
+.film {
+  --ink: #f5f7ff;
+  --hush: #f5f7ffd9;
+  --spark: #ff6a1a;
+  --edge: clamp(20px, 4.2vw, 76px);
+  position: relative;
+  background: #02040b;
+  color: var(--ink);
+  font: 400 clamp(1.02rem, 0.95rem + 0.38vw, 1.35rem) / 1.5 "Mona Sans", var(--font-sans);
+  letter-spacing: -0.008em;
+}
+.film[data-tone="light"],
+.film:not(.calm) .act.light,
+.calm .act.light {
+  --ink: #081129;
+  --hush: #16224ae6;
+}
+.film[data-tone="dark"] .act.cold {
+  --ink: #f5f7ff;
+  --hush: #f5f7ffd9;
+}
+.film > canvas {
+  position: fixed;
+  inset: 0;
+  width: 100%;
+  height: 100lvh;
+}
+.srOnly {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+/* Acts: a tall section whose contents stay pinned while it scrolls past. */
+.act {
+  position: relative;
+  height: calc(var(--length) * 100svh);
+  color: var(--ink);
+  pointer-events: none;
+}
+.pin {
+  position: sticky;
+  top: 0;
+  height: 100svh;
+  overflow: clip;
+  /* Faded rather than hidden, so Tab can still reach the links inside. */
+  opacity: 0;
+}
+.act.on .pin {
+  opacity: 1;
+}
+.beat {
+  position: absolute;
+  left: var(--edge);
+  width: min(41vw, 680px);
+  perspective: 900px;
+}
+.act.on .beat.live :is(a, button) {
+  pointer-events: auto;
+}
+.beat.left {
+  top: 50%;
+  translate: 0 -50%;
+}
+.beat.low {
+  bottom: 13svh;
+}
+.beat.right {
+  left: auto;
+  right: var(--edge);
+}
+.beat.wide {
+  width: min(56vw, 800px);
+}
+.beat.top {
+  top: 13svh;
+  width: min(74vw, 1150px);
+}
+.cold .beat.low {
+  bottom: 10svh;
+}
+.cold .beat.top {
+  width: auto;
+  right: var(--edge);
+}
+.cold .beat.top h2 {
+  font-size: clamp(2.9rem, 6vw, 6.8rem);
+}
+.beat.middle {
+  inset: 0;
+  width: auto;
+  display: grid;
+  place-content: center;
+  padding: 0 var(--edge);
+  text-align: center;
+}
+.film :is(h2, .year, .flatName) {
+  font-family: "Mona Sans", var(--font-display);
+  font-weight: 900;
+  font-stretch: 75%;
+  text-transform: uppercase;
+  font-size: clamp(3.3rem, 7.4vw, 8.6rem);
+  line-height: 0.88;
+  letter-spacing: -0.022em;
+  text-wrap: balance;
+}
+.film h3 {
+  font-family: "Mona Sans", var(--font-display);
+  font-weight: 900;
+  font-stretch: 75%;
+  text-transform: uppercase;
+  font-size: clamp(2.6rem, 6vw, 6.4rem);
+  line-height: 0.9;
+  letter-spacing: -0.02em;
+}
+.beat.middle h2 {
+  font-size: clamp(4.4rem, 15vw, 17rem);
+  line-height: 0.82;
+}
+.beat.bolt h2 {
+  font-size: clamp(4.6rem, 15.5vw, 18rem);
+}
+.beat.leg {
+  translate: none;
+  width: calc(100% - 2 * var(--edge));
+}
+/* The crowd runs straight behind these captions. */
+.beat.leg .l {
+  width: fit-content;
+  padding: 0.45em 0.8em;
+  margin-left: -0.15em;
+  border-radius: 12px;
+  color: #fff;
+  background: rgb(16 10 66 / 0.82);
+  text-shadow: none;
+}
+.beat.leg h2 {
+  font-size: clamp(5rem, 17vw, 20rem);
+  /* Runs wider the faster you scroll. */
+  font-stretch: calc(75% + var(--v, 0) * 50%);
+  line-height: 0.86;
+}
+.beat p {
+  margin-top: 1.1em;
+  max-width: 34em;
+  color: var(--hush);
+  text-wrap: pretty;
+}
+[data-tone="dark"] .act :is(p, h3, .tag) {
+  text-shadow: 0 1px 14px rgb(2 4 20 / 0.6);
+}
+.keys .beat {
+  width: min(32vw, 520px);
+}
+.keys h3 {
+  font-size: clamp(2.6rem, 5vw, 5.4rem);
+}
+.beat .lead {
+  margin: 0;
+  font-size: clamp(1.3rem, 2.15vw, 2.2rem);
+  line-height: 1.25;
+  letter-spacing: -0.025em;
+  font-weight: 500;
+  color: var(--ink);
+}
+.word {
+  display: inline-block;
+  white-space: nowrap;
+  margin-right: 0.24em;
+  /* Clip letters to their line without shaving descenders or side bearings. */
+  clip-path: inset(-0.12em -0.1em -0.16em);
+  padding-bottom: 0.04em;
+}
+[data-fx="depth"] .word,
+[data-fx="flip"] .word,
+[data-fx="slide"] .word,
+[data-fx="stretch"] .word {
+  clip-path: none;
+}
+.c {
+  display: inline-block;
+  will-change: transform;
+}
+.scribble {
+  width: clamp(150px, 17vw, 270px);
+  margin-bottom: 1.2rem;
+  fill: none;
+  stroke: #1252ff;
+  stroke-width: 10;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+/* Links */
+.film .links {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.9rem 1.5rem;
+  font-size: 1rem;
+  font-weight: 600;
+  color: var(--ink);
+}
+.film .links a {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+  min-height: 44px;
+  text-decoration: underline;
+  text-decoration-thickness: 1px;
+  text-underline-offset: 0.3em;
+}
+.film .links a:hover {
+  text-decoration-thickness: 2px;
+}
+.film .go {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.75rem;
+  min-height: 52px;
+  padding: 0 1.5rem;
+  border-radius: 14px;
+  background: var(--spark);
+  color: #1b0a00;
+  font-weight: 650;
+  transition: transform 0.25s var(--ease), background 0.2s;
+}
+.film .go svg {
+  transition: transform 0.25s var(--ease);
+}
+.film .go:hover {
+  background: #ff8340;
+}
+.film .go:hover svg {
+  transform: translateX(5px);
+}
+.film .go:active {
+  transform: scale(0.96);
+}
+.film .small {
+  margin-top: 0.4rem;
+}
+
+/* Labels pinned to points in the 3D scene */
+.beat.tagged {
+  inset: 0;
+  width: auto;
+}
+.tag {
+  position: absolute;
+  left: 0;
+  top: 0;
+}
+.tag > span {
+  display: block;
+  width: max-content;
+  margin: -0.8em 0 0 34px;
+  font-size: clamp(0.95rem, 1.15vw, 1.2rem);
+  line-height: 1.3;
+  font-weight: 600;
+}
+.tag::before {
+  content: "";
+  position: absolute;
+  width: 20px;
+  height: 2px;
+  left: 9px;
+  background: currentColor;
+}
+.tag.flip > span {
+  margin-left: 0;
+  position: absolute;
+  right: 34px;
+  text-align: right;
+}
+.tag.flip::before {
+  left: -29px;
+}
+.tag b {
+  display: block;
+  font-weight: 500;
+  color: var(--hush);
+}
+.tag.won b {
+  color: #ff9a5c;
+}
+.tag:is(.under, .above)::before {
+  display: none;
+}
+.tag:is(.under, .above) > span {
+  margin: 0;
+  position: absolute;
+  left: 0;
+  translate: -50% 0;
+  text-align: center;
+}
+.tag.above > span {
+  bottom: 0;
+}
+
+/* Journey: five stops on a sideways line, moved in step with the camera */
+.stop {
+  position: absolute;
+  left: 50%;
+  bottom: 13svh;
+  width: min(50vw, 720px);
+  margin-left: max(-25vw, -360px);
+  text-align: center;
+  opacity: calc(1.25 - var(--far, 1) * 1.25);
+}
+.stop > * {
+  will-change: transform;
+  transform: translateX(calc(var(--side, 0) * 70px)) rotate(calc(var(--side, 0) * 3deg));
+}
+.stop > .year {
+  transform: translateX(calc(var(--side, 0) * 210px)) scaleX(calc(1 + var(--far, 0) * 0.5));
+}
+.stop h3 {
+  font-stretch: 100%;
+  font-weight: 700;
+  text-transform: none;
+  letter-spacing: -0.02em;
+  font-size: clamp(1.25rem, 1.75vw, 1.9rem);
+  line-height: 1.1;
+  margin-top: 0.7em;
+}
+.stop p {
+  color: var(--hush);
+  margin-top: 0.6em;
+}
+.stop.title {
+  bottom: auto;
+  top: 50%;
+  translate: 0 -50%;
+  width: 84vw;
+  margin-left: -42vw;
+  opacity: calc(2.4 - var(--far, 1) * 2.4);
+}
+.stop.title h2 {
+  font-size: clamp(4.4rem, 14.5vw, 17rem);
+  line-height: 0.84;
+}
+
+/* Chrome */
+.filmBar {
+  position: fixed;
+  z-index: 20;
+  inset: 0 0 auto;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  padding: 18px var(--edge);
+  color: var(--ink);
+  transition: color 0.4s;
+  font-size: 0.95rem;
+  font-weight: 550;
+}
+.filmBar button {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.7rem;
+  min-height: 44px;
+}
+.filmBar nav {
+  display: flex;
+  align-items: center;
+  gap: clamp(2px, 0.6vw, 10px);
+}
+.film .control {
+  width: 44px;
+  justify-content: center;
+  border-radius: 12px;
+  transition: background 0.2s, transform 0.2s;
+}
+.film .control:hover {
+  background: rgb(127 150 220 / 0.22);
+}
+.film .control:active {
+  transform: scale(0.92);
+}
+.control[aria-pressed="false"] {
+  opacity: 0.66;
+}
+.filmBar .skip {
+  margin-left: 10px;
+  gap: 0;
+  white-space: nowrap;
+}
+.count {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.45rem;
+  margin-right: 8px;
+  font-variant-numeric: tabular-nums;
+}
+.count i {
+  width: 15px;
+  height: 15px;
+  background: var(--spark);
+  clip-path: polygon(50% 0, 62% 38%, 100% 50%, 62% 62%, 50% 100%, 38% 62%, 0 50%, 38% 38%);
+}
+
+/* Widescreen bars, under the controls and over the picture */
+.bar {
+  position: fixed;
+  z-index: 10;
+  inset: 0 0 auto;
+  height: 11svh;
+  background: #000;
+  transform: scaleY(0);
+  transform-origin: top;
+  pointer-events: none;
+}
+.bar.foot {
+  inset: auto 0 0;
+  transform-origin: bottom;
+}
+.playing .filmBar,
+.playing .relayLine {
+  color: #f5f7ff;
+}
+.catch {
+  position: fixed;
+  z-index: 15;
+  left: -32px;
+  top: -32px;
+  width: 64px;
+  height: 64px;
+  border-radius: 50%;
+}
+.toast {
+  position: fixed;
+  z-index: 30;
+  left: 50%;
+  top: 16svh;
+  translate: -50% 0;
+  width: max-content;
+  max-width: 86vw;
+  padding: 0.8rem 1.3rem;
+  border-radius: 14px;
+  background: var(--spark);
+  color: #1b0a00;
+  font-weight: 650;
+  pointer-events: none;
+  animation: toast 4.5s var(--ease) both;
+}
+.toast:empty {
+  display: none;
+}
+@keyframes toast {
+  0% { opacity: 0; transform: translateY(-24px) scale(0.9); }
+  9%, 82% { opacity: 1; transform: none; }
+  100% { opacity: 0; transform: translateY(-12px); }
+}
+
+/* End credits */
+.creditReel {
+  position: absolute;
+  inset: 0 auto 0 var(--edge);
+  width: min(40vw, 560px);
+  overflow: clip;
+  mask-image: linear-gradient(transparent 8%, #000 26%, #000 72%, transparent 92%);
+}
+.roll {
+  will-change: transform;
+  transform: translateY(100svh);
+}
+.credit {
+  margin-bottom: 3.4rem;
+}
+.credit p {
+  color: var(--hush);
+}
+.credit.title,
+.credit strong {
+  display: block;
+  font-weight: 900;
+  font-stretch: 75%;
+  text-transform: uppercase;
+  letter-spacing: -0.015em;
+  line-height: 0.95;
+  font-size: clamp(2rem, 3.6vw, 4rem);
+}
+.credit.title {
+  color: var(--ink);
+  font-size: clamp(3.3rem, 7.4vw, 8.6rem);
+  line-height: 0.88;
+}
+.filmBar nav button:hover {
+  text-decoration: underline;
+  text-underline-offset: 0.35em;
+}
+.relayLine {
+  position: fixed;
+  z-index: 20;
+  inset: auto var(--edge) 12px;
+  display: flex;
+  color: var(--ink);
+  transition: color 0.4s;
+}
+.relayLine::before {
+  content: "";
+  position: absolute;
+  inset: 0 0 auto;
+  height: 1px;
+  background: currentColor;
+  opacity: 0.35;
+}
+.relayLine button {
+  flex: 1;
+  min-height: 44px;
+  font-size: 0.85rem;
+  text-align: left;
+}
+.relayLine span {
+  opacity: 0.72;
+  transition: opacity 0.25s;
+}
+.relayLine :is(button:hover, [aria-current]) span {
+  opacity: 1;
+}
+.relayLine [aria-current] span {
+  font-weight: 650;
+}
+.baton {
+  position: absolute;
+  top: -2px;
+  left: 0;
+  width: 100%;
+  pointer-events: none;
+}
+.baton::before {
+  content: "";
+  display: block;
+  width: 34px;
+  height: 5px;
+  border-radius: 5px;
+  background: var(--spark);
+}
+.film > * {
+  transition: opacity 0.5s;
+}
+.leaving > :is(main, header, nav) {
+  opacity: 0;
+}
+/* The opening. Its picture is 3D; this layer holds the title and the way past it. */
+.curtain {
+  position: fixed;
+  z-index: 40;
+  inset: 0;
+  color: #fff;
+  transition: opacity 0.7s, visibility 0s 0.7s;
+}
+.curtain::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: #010205;
+  transition: opacity 0.9s;
+}
+.film[data-scene] .curtain::before {
+  opacity: 0;
+}
+.film[data-ready] .curtain {
+  opacity: 0;
+  visibility: hidden;
+}
+.film:not([data-ready]) > :is(main, .filmBar, .relayLine) {
+  opacity: 0;
+}
+.ember {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 5px;
+  height: 5px;
+  margin: -2px;
+  border-radius: 50%;
+  background: #ffb27a;
+  box-shadow: 0 0 22px 7px #ff6a1a99, 0 0 90px 22px #ff6a1a3d;
+  animation: ember 0.9s ease-in-out infinite alternate;
+  transition: opacity 0.5s;
+}
+.film[data-scene] .ember {
+  opacity: 0;
+  animation: none;
+}
+@keyframes ember {
+  to { transform: scale(1.5); opacity: 0.7; }
+}
+.sketch {
+  position: absolute;
+  inset: 0;
+  margin: auto;
+  width: min(46vw, 460px);
+  fill: #fff;
+  stroke: var(--spark);
+  stroke-width: 0.35;
+  stroke-dasharray: 1;
+  animation: sketch 1.7s 0.25s var(--ease) both;
+}
+@keyframes sketch {
+  from { stroke-dashoffset: 1; fill-opacity: 0; }
+  70% { stroke-dashoffset: 0; fill-opacity: 0; }
+  to { stroke-dashoffset: 0; fill-opacity: 1; }
+}
+.presents {
+  position: absolute;
+  inset: auto var(--edge) 9svh;
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-end;
+  gap: 1rem 3rem;
+  flex-wrap: wrap;
+  opacity: 0;
+}
+.presents span {
+  font-size: clamp(1rem, 1.4vw, 1.5rem);
+  color: #dfe7ff;
+}
+.presents b {
+  font-weight: 900;
+  font-stretch: 75%;
+  text-transform: uppercase;
+  font-size: clamp(2.6rem, 6.2vw, 7rem);
+  line-height: 0.86;
+  letter-spacing: -0.02em;
+}
+.film[data-scene="strike"] .presents {
+  animation: presents 3.5s linear both;
+}
+@keyframes presents {
+  0%, 9% { opacity: 0; font-stretch: 100%; transform: scale(1.03); }
+  22%, 68% { opacity: 1; }
+  84%, 100% { opacity: 0; transform: scale(1); }
+}
+.curtain button {
+  position: absolute;
+  right: var(--edge);
+  top: 18px;
+  min-height: 44px;
+  font-size: 0.95rem;
+  font-weight: 550;
+  color: #dfe7ff;
+}
+.film[data-ready] .curtain button {
+  visibility: hidden;
+}
+.curtain button:hover {
+  text-decoration: underline;
+  text-underline-offset: 0.35em;
+}
+
+/* The thriller cut */
+.film:not(.noir) .asNight,
+.film.noir .asDay {
+  display: none;
+}
+.film.noir {
+  --spark: #ff2a1c;
+  background: #020407;
+}
+.film.noir .act,
+.film.noir .act.light,
+.film.noir .act.cold {
+  --ink: #f1f5f6;
+  --hush: #d3dce0e6;
+}
+.film.noir .go {
+  color: #fff;
+  background: #c8160b;
+}
+.film.noir .scribble {
+  color: #f1f5f6;
+}
+.film.noir .scribble path {
+  stroke: #f1f5f6;
+}
+.film.noir .tag.won b {
+  color: #ff6f63;
+}
+.film.noir .beat.leg .l {
+  background: rgb(4 7 10 / 0.84);
+}
+.film.noir .toast {
+  color: #fff;
+  background: #c8160b;
+}
+.noir.flat .act,
+.noir.calm .act {
+  background: radial-gradient(60% 60% at 66% 40%, #1d2a33, #05080b 70%) fixed;
+  color: #f1f5f6;
+}
+.filmBar .cutSwitch {
+  gap: 0.5rem;
+  padding: 0 14px 0 10px;
+  margin-left: 6px;
+  border-radius: 12px;
+  border: 1px solid color-mix(in srgb, currentColor 38%, transparent);
+  transition: background 0.25s, color 0.25s;
+}
+.filmBar .cutSwitch:hover {
+  background: rgb(127 150 220 / 0.22);
+  text-decoration: none;
+}
+.filmBar .cutSwitch[aria-pressed="true"] {
+  background: #c8160b;
+  border-color: #c8160b;
+  color: #fff;
+}
+.filmBar .toResume {
+  margin-left: 12px;
+}
+.film .links .under {
+  text-decoration: underline;
+  text-underline-offset: 0.3em;
+  min-height: 44px;
+}
+
+/* No WebGL: the original artwork stands in for the 3D. */
+.flat .act {
+  background: center / cover fixed;
+}
+.flat .wake,
+.flat .desk {
+  background-image: linear-gradient(#02040bb8, #02040b99), url("/room.webp");
+}
+.flat .hello,
+.flat .keys {
+  background: #ece6da;
+}
+.flat .line {
+  background-image: linear-gradient(#0532c4a6, #0532c4a6), url("/walls/relay.webp");
+}
+.flat .cold {
+  --ink: #f5f7ff;
+  --hush: #f5f7ffd9;
+  background-image: linear-gradient(90deg, #020817d9, #02081770), url("/project-0.webp");
+}
+.flat .doors {
+  background-image: linear-gradient(#04051c9e, #04051c9e), url("/project-1.webp");
+}
+.flat .power {
+  background-image: linear-gradient(#010208a8, #010208a8), url("/project-2.webp");
+}
+.flat .relay {
+  background: linear-gradient(#150f4d, #a3232a 70%, #c4420f);
+}
+.flat .tagged {
+  display: none;
+}
+.flatName {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-content: center;
+  text-align: center;
+  font-size: clamp(4.6rem, 16vw, 19rem);
+}
+
+/* Reduced motion: the same story as a page you simply read. */
+.calm .act {
+  height: auto;
+  min-height: 100svh;
+}
+.calm .pin {
+  position: relative;
+  opacity: 1;
+  height: auto;
+  min-height: 100svh;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 3.5rem;
+  padding: 110px var(--edge);
+}
+.calm :is(.beat, .stop, .flatName) {
+  position: static;
+  translate: none;
+  width: auto;
+  max-width: 900px;
+  margin: 0;
+  display: block;
+  padding: 0;
+  text-align: left;
+  opacity: 1;
+}
+.calm .act .beat :is(a, button) {
+  pointer-events: auto;
+}
+.calm .stop > * {
+  transform: none;
+}
+.calm .tagged,
+.calm .creditReel,
+.calm .baton {
+  display: none;
+}
+.calm .act.light:not(.cold) {
+  color: #081129;
+}
+.calm .filmBar {
+  position: absolute;
+  color: #f5f7ff;
+}
+.calm .relayLine {
+  color: #f5f7ff;
+  background: #02040b;
+  inset: auto 0 0;
+  padding: 0 var(--edge);
+}
+
+@media (max-width: 760px), (max-aspect-ratio: 19/20) {
+  .beat,
+  .beat.wide,
+  .beat.top {
+    width: auto;
+    right: var(--edge);
+  }
+  .keys .beat {
+    width: auto;
+  }
+  /* The crowd and the lane lines run straight behind this copy. */
+  .relay .beat::before {
+    content: "";
+    position: absolute;
+    z-index: -1;
+    opacity: 0;
+    transition: opacity 0.35s;
+    inset: 0 calc(-1 * var(--edge));
+  }
+  .relay .beat.live::before {
+    opacity: 1;
+  }
+  .relay .beat.left::before {
+    inset-block: -64px -86px;
+    background: linear-gradient(transparent, rgb(20 8 70 / 0.84) 34%);
+  }
+  .relay .beat p {
+    color: var(--ink);
+  }
+  .beat.left {
+    top: auto;
+    bottom: 86px;
+    translate: none;
+  }
+  .beat.low {
+    bottom: 96px;
+  }
+  .beat.top {
+    top: 88px;
+  }
+  .beat p {
+    margin-top: 0.8em;
+  }
+  .stop {
+    bottom: 100px;
+    width: 84vw;
+    margin-left: -42vw;
+  }
+  .film .links {
+    gap: 0.5rem 1.2rem;
+  }
+  .relayLine span {
+    position: absolute;
+    left: 0;
+    opacity: 0;
+  }
+  .relayLine [aria-current] span {
+    opacity: 1;
+  }
+  .relayLine button:hover:not([aria-current]) span {
+    opacity: 0;
+  }
+  .tag > span {
+    font-size: 0.85rem;
+  }
+  .filmBar {
+    font-size: 0.85rem;
+    padding-block: 10px;
+  }
+  .filmBar b {
+    display: none;
+  }
+  .filmBar .skip {
+    margin-left: 4px;
+  }
+  /* The story fits a small screen better than every control does. */
+  .filmBar .toResume,
+  .filmBar .skip span,
+  .filmBar .cutSwitch span,
+  .filmBar [aria-label^="Save this frame"] {
+    display: none;
+  }
+  .filmBar .cutSwitch {
+    width: 42px;
+    padding: 0;
+    margin-left: 2px;
+    justify-content: center;
+  }
+  .film .control {
+    width: 38px;
+  }
+  .creditReel {
+    width: auto;
+    right: var(--edge);
+    top: 46svh;
+  }
+}
