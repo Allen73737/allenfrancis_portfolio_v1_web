@@ -1,0 +1,2022 @@
+import * as T from "three";
+import { RoundedBoxGeometry } from "three/examples/jsm/geometries/RoundedBoxGeometry.js";
+import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
+import { MeshoptDecoder } from "three/examples/jsm/libs/meshopt_decoder.module.js";
+import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js";
+import { box, build, canvas } from "../Scenes";
+
+export type Frame = {
+  time: number;
+  aspect: number;
+  w: number;
+  h: number;
+  mx: number;
+  my: number;
+  intro: number;
+  enter: number;
+  tap: number;
+};
+// s runs -1..0 while the act cuts in, 0..1 while it is pinned, 1..2 while it cuts out.
+export interface FilmSet {
+  scene: T.Scene;
+  camera: T.PerspectiveCamera;
+  update(s: number, f: Frame): void;
+  shift(f: Frame, s: number): [number, number];
+  anchors?: Record<string, T.Vector3>;
+}
+/** Where the hidden sparks are, as act, position and the stretch of the act they can be found in. */
+export const hidden: [number, [number, number, number], number, number][] = [
+  [1, [3.1, 3.9, -2.2], 0.08, 0.72],
+  [3, [0.95, 4.12, -0.1], 0.14, 0.38],
+  [4, [-2.3, 3.1, -27], 0.36, 0.62],
+  [5, [3.3, 1.9, -3], 0.5, 0.98],
+  [7, [45, 4.4, -6], 0.42, 0.66],
+];
+
+const mix = T.MathUtils.lerp,
+  clamp = T.MathUtils.clamp,
+  ramp = T.MathUtils.smoothstep;
+const BLUE = "#1252ff",
+  CREAM = "#f3ecdf",
+  INK = "#081129";
+const SPARK = new T.Color(3.6, 0.62, 0.05);
+const ORANGE = "#ff6a1a";
+const TAU = Math.PI * 2;
+const rand = T.MathUtils.seededRandom;
+const V = (x: number, y: number, z: number) => new T.Vector3(x, y, z);
+export const camera = (fov = 42) => new T.PerspectiveCamera(fov, 1, 0.05, 260);
+/** Photoscanned surfaces and objects from Poly Haven (CC0), fetched once and decoded off the main thread. */
+const FILES = `${import.meta.env.BASE_URL}film/`;
+const tiles = new Map<string, T.Texture>(),
+  fetched = new Map<string, Promise<unknown>>();
+function tile(name: string) {
+  let t = tiles.get(name);
+  if (!t) {
+    tiles.set(name, (t = new T.Texture()));
+    t.wrapS = t.wrapT = T.RepeatWrapping;
+    t.anisotropy = 8;
+    t.flipY = false;
+  }
+  return t;
+}
+const once = (name: string, load: () => Promise<unknown>) => {
+  if (!fetched.has(name)) fetched.set(name, load());
+  return fetched.get(name)!;
+};
+/** Waits for surfaces to arrive. */
+const need = (...names: string[]) =>
+  Promise.all(
+    names.map((name) =>
+      once(name, async () => {
+        const file = await fetch(`${FILES}${name}.webp`);
+        if (!file.ok) throw new Error(`${name} is missing`);
+        const t = tile(name);
+        t.image = await createImageBitmap(await file.blob(), { imageOrientation: "flipY", colorSpaceConversion: "none" });
+        t.needsUpdate = true;
+      }),
+    ),
+  );
+const props = new Map<string, T.Object3D>();
+const fetchProps = (...names: string[]) =>
+  Promise.all(
+    names.map((name) =>
+      once(name + ".glb", async () => {
+        const { scene } = await new GLTFLoader().setMeshoptDecoder(MeshoptDecoder).loadAsync(`${FILES}${name}.glb`);
+        scene.traverse((o) => {
+          if (!(o instanceof T.Mesh)) return;
+          const m = o.material as T.MeshStandardMaterial;
+          for (const map of [m.map, m.normalMap, m.roughnessMap]) if (map) map.anisotropy = 8;
+        });
+        props.set(name, scene);
+      }),
+    ),
+  );
+/** A scanned object, centred and scaled so its widest side measures `size`. */
+function scanned(name: string, size: number) {
+  return settle(props.get(name)!.clone(), size);
+}
+function settle(model: T.Object3D, size: number) {
+  model.updateMatrixWorld(true);
+  const bounds = new T.Box3().setFromObject(model),
+    k = size / Math.max(...bounds.getSize(V(0, 0, 0)).toArray()),
+    holder = new T.Group();
+  model.position.sub(bounds.getCenter(V(0, 0, 0)));
+  const scaled = new T.Group();
+  scaled.scale.setScalar(k);
+  scaled.add(model);
+  holder.add(scaled);
+  return holder;
+}
+const smudges = () => tile("smudge");
+/** Surface detail that separates a material from a colour. */
+type Grain = "plastic" | "peel" | "brushed" | "weave" | "rubber" | "knurl" | "drops" | "leather" | "floor" | "walnut";
+const sources: Partial<Record<Grain, string>> = { rubber: "track_n", floor: "floor_n", walnut: "walnut_n" };
+const grains = new Map<string, T.Texture>();
+function grain(kind: Grain, repeat: number) {
+  const key = kind + repeat;
+  if (!grains.has(key)) {
+    const texture = tile(sources[kind] ?? kind).clone();
+    texture.repeat.setScalar(repeat);
+    texture.needsUpdate = true;
+    grains.set(key, texture);
+  }
+  return grains.get(key)!;
+}
+/** Turns a painted height map into a normal map, so engraving catches light crisply. */
+function relief(image: HTMLCanvasElement, depth: number) {
+  const N = 512,
+    { ctx, texture } = canvas(N, N);
+  ctx.drawImage(image, 0, 0, N, N);
+  const from = ctx.getImageData(0, 0, N, N),
+    to = ctx.createImageData(N, N),
+    at = (x: number, y: number) => from.data[(((y + N) % N) * N + ((x + N) % N)) * 4] / 255;
+  for (let y = 0; y < N; y++)
+    for (let x = 0; x < N; x++) {
+      const dx = (at(x - 1, y) - at(x + 1, y)) * depth,
+        dy = (at(x, y + 1) - at(x, y - 1)) * depth,
+        l = Math.hypot(dx, dy, 1),
+        i = (y * N + x) * 4;
+      to.data.set([(dx / l / 2 + 0.5) * 255, (dy / l / 2 + 0.5) * 255, (1 / l / 2 + 0.5) * 255, 255], i);
+    }
+  ctx.putImageData(to, 0, 0);
+  texture.colorSpace = T.NoColorSpace;
+  texture.anisotropy = 8;
+  return texture;
+}
+/** Gives a material a physical surface. */
+export function surface<M extends T.MeshStandardMaterial>(material: M, kind: Grain, depth: number, repeat = 1) {
+  material.normalMap = grain(kind, repeat);
+  material.normalScale.setScalar(depth);
+  material.roughnessMap ??= smudges();
+  return material;
+}
+const gloss = (color: T.ColorRepresentation, roughness = 0.28, metalness = 0.02) =>
+  surface(
+    roughness < 0.36 && metalness < 0.5
+      ? new T.MeshPhysicalMaterial({ color, roughness: roughness + 0.24, metalness, clearcoat: 0.8, clearcoatRoughness: 0.09 })
+      : new T.MeshStandardMaterial({ color, roughness: roughness * 1.25, metalness }),
+    "plastic", 0.5, 3,
+  );
+const glow = (r: number, g: number, b: number) =>
+  new T.MeshBasicMaterial({ color: new T.Color(r, g, b) });
+const portrait = (f: Frame) => f.aspect < 0.95;
+// Pull back on narrow screens so the subject keeps its width.
+const fit = (f: Frame, base = 1.45) => Math.max(1, base / f.aspect);
+
+/** A lighting rig rendered to an HDR environment, so gloss and metal reflect real softboxes. */
+function rig(renderer: T.WebGLRenderer, real: Room, power: number, room: string, panels: [number, number, number, number, number, string, number][]) {
+  const set = new T.Scene();
+  pmrem ??= new T.PMREMGenerator(renderer);
+  // A photographed studio (or sky) surrounds the softboxes, so reflections have something true in them.
+  const around = new T.Mesh(
+    new T.SphereGeometry(60, 48, 24),
+    new T.ShaderMaterial({
+      side: T.BackSide, depthWrite: false,
+      uniforms: { map: { value: tile("room-" + real) }, tint: { value: new T.Color(room).multiplyScalar(power) } },
+      vertexShader: `varying vec3 way; void main(){ way=position; gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.); }`,
+      fragmentShader: `varying vec3 way; uniform sampler2D map; uniform vec3 tint; void main(){ vec3 d=normalize(way);
+ vec3 c=textureLod(map,vec2(atan(d.z,d.x)/6.28318+.5,asin(d.y)/3.14159+.5),0.).rgb; gl_FragColor=vec4(pow(c,vec3(4.))*48.*tint,1.); }`,
+    }),
+  );
+  set.add(around);
+  for (const [x, y, z, w, h, color, power] of panels) {
+    const panel = new T.Mesh(
+      new T.PlaneGeometry(w, h),
+      new T.MeshBasicMaterial({ color: new T.Color(color).multiplyScalar(power), side: T.DoubleSide }),
+    );
+    panel.position.set(x, y, z);
+    panel.lookAt(0, 0, 0);
+    set.add(panel);
+  }
+  const { texture } = pmrem.fromScene(set, 0.015);
+  set.traverse((o) => o instanceof T.Mesh && (o.geometry.dispose(), o.material.dispose()));
+  return texture;
+}
+/** Three lit rooms to reflect, each rendered the first time a world asks for it. */
+type Room = "day" | "night" | "dusk";
+/** One generator for all three rooms: making a new one recompiles its shaders. */
+let pmrem: T.PMREMGenerator | null = null;
+let rooms: Partial<Record<Room, T.Texture>> = {},
+  studio: T.WebGLRenderer;
+export function room(name: Room) {
+  return (rooms[name] ??= rig(studio, name, ...plans[name]));
+}
+const plans: Record<Room, [number, string, [number, number, number, number, number, string, number][]]> = {
+  day: [0.9, "#b8c0d4", [
+    [-5, 7, 4, 7, 4, "#fff4e4", 7], [7, 3, 3, 2, 7, "#dce8ff", 5], [0, 2, -8, 12, 3, "#ffffff", 2.4],
+    [0, -6, 0, 14, 14, "#cfc4b0", 0.8], [-8, 1, -2, 1, 6, "#8fb0ff", 4],
+  ]],
+  night: [0.3, "#8a9ad8", [
+    [-6, 5, 4, 8, 1.1, "#cfe0ff", 9], [7, 2, 2, 0.8, 8, "#5a7dff", 11], [0, 8, -3, 9, 2, "#ffffff", 4],
+    [3, 1, -8, 10, 0.5, "#8c7bff", 9], [-7, -1, -4, 0.6, 5, "#ff7a2a", 5], [0, 4, 9, 9, 3, "#b9c8ff", 1.6],
+  ]],
+  dusk: [0.5, "#c98a8a", [
+    [3, 1.5, -9, 16, 2.4, "#ff8a3c", 9], [-7, 5, 5, 5, 5, "#7f9cff", 3], [0, 9, 0, 12, 12, "#4a3a9a", 1.4],
+    [0, -6, 0, 14, 14, "#1b2f9c", 0.7], [0, 2, 9, 12, 7, "#c9d4ff", 2.2],
+  ]],
+};
+export function radial(color: string) {
+  const { ctx, texture } = canvas(128, 128);
+  const g = ctx.createRadialGradient(64, 64, 0, 64, 64, 64);
+  g.addColorStop(0, color);
+  g.addColorStop(0.35, color + "70");
+  g.addColorStop(1, color + "00");
+  ctx.fillStyle = g;
+  ctx.fillRect(0, 0, 128, 128);
+  return texture;
+}
+function shade(size: number, opacity = 0.35) {
+  const mesh = new T.Mesh(
+    new T.PlaneGeometry(size, size),
+    new T.MeshBasicMaterial({
+      map: radial("#0a1640"),
+      transparent: true,
+      opacity,
+      depthWrite: false,
+    }),
+  );
+  mesh.rotation.x = -Math.PI / 2;
+  return mesh;
+}
+function lights(scene: T.Scene, key = 2.2, fill = "#7fa6ff") {
+  const a = new T.DirectionalLight("#fff6ea", key);
+  a.position.set(-5, 8, 7);
+  const b = new T.DirectionalLight(fill, key * 0.6);
+  b.position.set(6, 2, -5);
+  scene.add(a, b);
+  return a;
+}
+/** Joins the still parts of one object that share a look, so a detailed model costs a handful of draws. */
+function fuse(node: T.Object3D, deep = false, keep: T.Object3D[] = []) {
+  if (deep) [...node.children].forEach((child) => child.children.length && fuse(child, true, keep));
+  const looks = new Map<string, T.Mesh<T.BufferGeometry, T.MeshStandardMaterial>[]>();
+  for (const child of node.children) {
+    if (!(child instanceof T.Mesh) || child instanceof T.InstancedMesh || child instanceof T.SkinnedMesh || child.children.length || keep.includes(child)) continue;
+    const m = child.material;
+    if (!(m instanceof T.MeshStandardMaterial || m instanceof T.MeshBasicMaterial) || m.transparent) continue;
+    const r = m as T.MeshPhysicalMaterial;
+    const look = [m.type, m.color.toArray(), r.roughness, r.metalness, r.clearcoat, r.normalScale?.x, r.normalMap?.uuid, m.map?.uuid, m.side].join();
+    looks.set(look, [...(looks.get(look) ?? []), child]);
+  }
+  for (const parts of looks.values()) {
+    if (parts.length < 2) continue;
+    const shapes = parts.map((part) => {
+      part.updateMatrix();
+      const shape = part.geometry.index ? part.geometry.toNonIndexed() : part.geometry.clone();
+      return shape.applyMatrix4(part.matrix);
+    });
+    const whole = mergeGeometries(shapes);
+    shapes.forEach((shape) => shape.dispose());
+    if (!whole) continue;
+    node.remove(...parts);
+    node.add(new T.Mesh(whole, parts[0].material));
+  }
+  return node;
+}
+/** Turns shadows on for a finished set; `floor` adds an invisible ground that only catches them. */
+function shadows(scene: T.Scene, key: T.DirectionalLight, reach: number, floor?: number, parent: T.Object3D = scene) {
+  key.castShadow = true;
+  key.shadow.mapSize.set(1024, 1024);
+  Object.assign(key.shadow.camera, { left: -reach, right: reach, top: reach, bottom: -reach, near: 0.5, far: 60 });
+  key.shadow.bias = -0.0006;
+  key.shadow.normalBias = 0.03;
+  key.shadow.radius = 5;
+  scene.traverse((o) => {
+    if (!(o instanceof T.Mesh) || !(o.material instanceof T.MeshStandardMaterial)) return;
+    o.receiveShadow = true;
+    o.castShadow = !o.material.transparent;
+  });
+  if (floor === undefined) return;
+  const ground = new T.Mesh(new T.PlaneGeometry(90, 90), new T.ShadowMaterial({ color: "#101c50", opacity: 0.3 }));
+  ground.rotation.x = -Math.PI / 2;
+  ground.position.y = floor;
+  ground.receiveShadow = true;
+  parent.add(ground);
+}
+/** Every world carries the same number of lights and some fog, so they can all share the same compiled shaders. */
+export function conform(scene: T.Scene) {
+  scene.fog ??= new T.Fog("#000000", 900, 1000);
+  const suns: T.DirectionalLight[] = [];
+  let bulbs = 0;
+  scene.traverse((o) => (o instanceof T.DirectionalLight ? suns.push(o) : o instanceof T.PointLight && bulbs++));
+  const sun = suns.find((l) => l.castShadow) ?? suns[0];
+  sun.castShadow = true;
+  sun.shadow.mapSize.set(1024, 1024);
+  scene.userData.sun = sun;
+  scene.traverse((o) => {
+    if (o instanceof T.Mesh) for (const m of [o.material].flat() as T.Material[]) m.forceSinglePass = true;
+  });
+  if (!bulbs) scene.add(new T.PointLight("#ffffff", 0, 1));
+}
+/** Light you can see in the air: a soft cone that fades with distance. */
+export function beam(from: T.Vector3, to: T.Vector3, near: number, far: number, color: string, power: number) {
+  const length = from.distanceTo(to);
+  const material = new T.ShaderMaterial({
+    transparent: true, depthWrite: false, side: T.DoubleSide, blending: T.AdditiveBlending,
+    uniforms: { color: { value: new T.Color(color) }, power: { value: power } },
+    vertexShader: `varying float v; varying vec3 n,e; void main(){ v=uv.y; vec4 p=modelViewMatrix*vec4(position,1.); n=normalize(normalMatrix*normal); e=normalize(-p.xyz); gl_Position=projectionMatrix*p; }`,
+    fragmentShader: `varying float v; varying vec3 n,e; uniform vec3 color; uniform float power;
+void main(){ float rim=pow(abs(dot(normalize(n),normalize(e))),2.2); gl_FragColor=vec4(color*power*rim*v*v,1.); }`,
+  });
+  const mesh = new T.Mesh(new T.CylinderGeometry(near, far, length, 32, 1, true), material);
+  mesh.position.copy(from).lerp(to, 0.5);
+  mesh.quaternion.setFromUnitVectors(V(0, 1, 0), from.clone().sub(to).normalize());
+  return mesh;
+}
+/** Out-of-focus motes close to the lens. */
+function bokeh(count: number, spread: [number, number, number], color: string, opacity = 0.16) {
+  const { ctx, texture } = canvas(64, 64);
+  const g = ctx.createRadialGradient(32, 32, 0, 32, 32, 31);
+  g.addColorStop(0, "#ffffff90");
+  g.addColorStop(0.8, "#ffffffc0");
+  g.addColorStop(1, "#ffffff00");
+  ctx.fillStyle = g;
+  ctx.fillRect(0, 0, 64, 64);
+  const motes = dust(count, spread, color, 0.34);
+  motes.material.map?.dispose();
+  motes.material.map = texture;
+  motes.material.opacity = opacity;
+  motes.material.blending = T.AdditiveBlending;
+  return motes;
+}
+function label(text: string, width: number, color: string, size = 150, px = 1024, high = 256) {
+  const { ctx, texture } = canvas(px, high);
+  ctx.fillStyle = color;
+  ctx.textAlign = "center";
+  ctx.textBaseline = "middle";
+  ctx.fontStretch = "semi-condensed";
+  ctx.font = `900 ${size * 1.12}px "Mona Sans", sans-serif`;
+  ctx.fillText(text, px / 2, high * 0.523, px - 30);
+  texture.anisotropy = 4;
+  return new T.Mesh(
+    new T.PlaneGeometry(width, (width * high) / px),
+    new T.MeshBasicMaterial({ map: texture, transparent: true, depthWrite: false }),
+  );
+}
+function dust(count: number, spread: [number, number, number], color: T.ColorRepresentation, size: number) {
+  const at = new Float32Array(count * 3);
+  for (let i = 0; i < at.length; i++) at[i] = (rand() - 0.5) * spread[i % 3];
+  const geometry = new T.BufferGeometry();
+  geometry.setAttribute("position", new T.BufferAttribute(at, 3));
+  return new T.Points(
+    geometry,
+    new T.PointsMaterial({ color, size, map: radial("#ffffff"), transparent: true, depthWrite: false }),
+  );
+}
+/** The spark and the line it burns along: the one orange thing in every act. */
+function signal(points: T.Vector3[], radius = 0.02, tail = 0.3, size = 1) {
+  const curve = new T.CatmullRomCurve3(points, false, "centripetal");
+  const material = new T.ShaderMaterial({
+    transparent: true,
+    depthWrite: false,
+    uniforms: { head: { value: 0 }, tail: { value: tail }, color: { value: SPARK } },
+    vertexShader: `varying float u; void main(){ u=uv.x; gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.); }`,
+    fragmentShader: `varying float u; uniform float head,tail; uniform vec3 color;
+void main(){ float k=step(u,head)*smoothstep(head-tail,head,u); gl_FragColor=vec4(color*(.35+k),k*k*.95+step(u,head)*.07); }`,
+  });
+  const group = new T.Group(),
+    line = new T.Mesh(new T.TubeGeometry(curve, 260, radius, 6), material);
+  const head = spark(size);
+  line.frustumCulled = false;
+  group.add(line, head);
+  const at = V(0, 0, 0);
+  return {
+    group,
+    head,
+    at,
+    set(u: number) {
+      const k = clamp(u, 0, 1);
+      material.uniforms.head.value = u;
+      curve.getPointAt(k, at);
+      head.position.copy(at);
+      head.visible = u > 0 && u < 1.02;
+    },
+  };
+}
+export function spark(size = 1) {
+  const group = new T.Group();
+  const halo = new T.Sprite(
+    new T.SpriteMaterial({ map: radial("#ff7a22"), transparent: true, depthWrite: false }),
+  );
+  halo.scale.setScalar(size);
+  const core = new T.Mesh(
+    new T.SphereGeometry(0.075 * size, 16, 12),
+    new T.MeshBasicMaterial({ color: SPARK }),
+  );
+  // Anamorphic flare: the wide streak old cinema lenses draw through a bright point.
+  const streak = new T.Sprite(
+    new T.SpriteMaterial({ map: radial("#ff9a4a"), transparent: true, opacity: 0.5, depthWrite: false }),
+  );
+  streak.scale.set(5.5 * size, 0.07 * size, 1);
+  group.add(halo, core, streak);
+  return group;
+}
+function capGeometry(w: number, h: number, d: number) {
+  const g = new RoundedBoxGeometry(w, h, d, 4, Math.min(w, h, d) * 0.2);
+  const p = g.attributes.position;
+  for (let i = 0; i < p.count; i++) {
+    const k = 1 - 0.2 * (p.getY(i) / h + 0.5);
+    // Real caps are dished so a fingertip finds the middle.
+    const x = p.getX(i) / w, z = p.getZ(i) / d,
+      dish = p.getY(i) > h * 0.48 ? Math.max(0, 1 - (x * x + z * z) * 5) * h * 0.05 : 0;
+    p.setXYZ(i, p.getX(i) * k, p.getY(i) - dish, p.getZ(i) * k);
+  }
+  g.computeVertexNormals();
+  return g;
+}
+
+/** Stretches texture coordinates, so one tile keeps its real size on a long surface. */
+function tileUp(geometry: T.BufferGeometry, x: number, y: number) {
+  const uv = geometry.attributes.uv;
+  for (let i = 0; i < uv.count; i++) uv.setXY(i, uv.getX(i) * x, uv.getY(i) * y);
+}
+
+/* ---------- Props ---------- */
+function makeBuddy() {
+  const group = new T.Group(),
+    head = new T.Group();
+  const cream = gloss(CREAM, 0.24),
+    blue = gloss(BLUE, 0.16),
+    steel = gloss("#dfe4ee", 0.14, 0.95);
+  const leather = surface(new T.MeshStandardMaterial({ color: "#0d3ecb", roughness: 0.58 }), "leather", 1.3, 3);
+  group.add(head);
+  head.position.y = 2.05;
+  box(head, [2.5, 2.2, 1.75], [0, 0, 0], 0.46, cream);
+  box(head, [2.08, 1.72, 0.3], [0, 0.02, 0.82], 0.15, gloss("#d8cfbf", 0.4));
+  box(head, [1.86, 1.5, 0.3], [0, 0.02, 0.88], 0.15, blue);
+  // The tube behind the glass: brighter in the middle, with faint scanlines.
+  const tube = canvas(512, 420),
+    shine = tube.ctx.createRadialGradient(256, 190, 20, 256, 210, 330);
+  shine.addColorStop(0, "#3d7bff"); shine.addColorStop(0.55, "#1450f2"); shine.addColorStop(1, "#0a2fb4");
+  tube.ctx.fillStyle = shine;
+  tube.ctx.fillRect(0, 0, 512, 420);
+  tube.ctx.fillStyle = "rgba(0,8,60,.16)";
+  for (let y = 0; y < 420; y += 5) tube.ctx.fillRect(0, y, 512, 2);
+  const glass = new T.Mesh(
+    new T.PlaneGeometry(1.66, 1.3),
+    new T.MeshPhysicalMaterial({ map: tube.texture, emissiveMap: tube.texture, emissive: "#ffffff", emissiveIntensity: 0.35, roughness: 0.32, clearcoat: 1, clearcoatRoughness: 0.04 }),
+  );
+  glass.position.set(0, 0.02, 1.032);
+  head.add(glass);
+  // Moulding seam, cooling slots, screws and a power light.
+  const seam = box(head, [2.5, 2.2, 1.75], [0, 0, 0], 0.46, gloss("#a89f8d", 0.7));
+  seam.scale.set(1.005, 1.005, 0.012);
+  seam.position.z = -0.1;
+  const slot = new T.InstancedMesh(new T.CapsuleGeometry(0.022, 0.5, 4, 8), new T.MeshStandardMaterial({ color: "#3b362d", roughness: 0.9 }), 18),
+    spin = new T.Matrix4();
+  for (let i = 0; i < 18; i++) slot.setMatrixAt(i, spin.makeRotationX(Math.PI / 2).setPosition((i % 9) * 0.14 - 0.56, 1.095, i < 9 ? -0.5 : 0.35));
+  head.add(slot);
+  for (const x of [-0.965, 0.965])
+    for (const y of [-0.765, 0.805]) {
+      const screw = new T.Mesh(new T.CylinderGeometry(0.035, 0.035, 0.02, 14), steel);
+      screw.rotation.x = Math.PI / 2;
+      screw.position.set(x, y, 0.968);
+      head.add(screw);
+    }
+  const lamp = new T.Mesh(new T.SphereGeometry(0.028, 12, 8), new T.MeshBasicMaterial({ color: SPARK }));
+  lamp.position.set(0.8, -0.79, 0.972);
+  head.add(lamp);
+  const face = new T.Group();
+  face.position.set(0, 0.06, 1.045);
+  head.add(face);
+  const white = glow(1.6, 1.65, 1.75);
+  const eyes = [-0.34, 0.34].map((x) => {
+    const eye = new T.Mesh(new T.CapsuleGeometry(0.078, 0.25, 6, 14), white);
+    eye.position.set(x, 0.1, 0);
+    eye.scale.z = 0.3;
+    face.add(eye);
+    return eye;
+  });
+  const smile = new T.Mesh(new T.TorusGeometry(0.15, 0.036, 10, 28, Math.PI), white);
+  smile.rotation.z = Math.PI;
+  smile.position.y = -0.24;
+  face.add(smile);
+  const band = new T.Mesh(new T.TorusGeometry(1.42, 0.15, 18, 56, Math.PI), blue);
+  band.position.y = 0.06;
+  band.scale.y = 1.03;
+  head.add(band);
+  for (const side of [-1, 1]) {
+    const cup = new T.Mesh(new T.CylinderGeometry(0.66, 0.6, 0.36, 40), blue);
+    cup.rotation.z = (Math.PI / 2) * -side;
+    cup.position.set(side * 1.5, -0.05, 0);
+    const pad = new T.Mesh(new T.TorusGeometry(0.5, 0.19, 16, 40), leather);
+    pad.rotation.y = Math.PI / 2;
+    pad.position.set(side * 1.32, -0.05, 0);
+    const plate = new T.Mesh(new T.CylinderGeometry(0.36, 0.42, 0.1, 36), cream);
+    plate.rotation.z = (Math.PI / 2) * -side;
+    plate.position.set(side * 1.71, -0.05, 0);
+    head.add(cup, pad, plate);
+  }
+  const foot = new T.Mesh(new T.CylinderGeometry(0.42, 0.62, 0.3, 36), steel);
+  foot.position.y = 0.82;
+  group.add(foot);
+  const board = new T.Group();
+  board.position.set(0, 0.34, 1.35);
+  board.rotation.x = 0.1;
+  group.add(board);
+  box(board, [3.5, 0.24, 1.35], [0, 0, 0], 0.11, cream);
+  const keys = new T.InstancedMesh(capGeometry(0.23, 0.15, 0.23), gloss("#ffffff", 0.35), 52);
+  const m = new T.Matrix4();
+  for (let i = 0; i < 52; i++) {
+    const c = i % 13,
+      r = Math.floor(i / 13);
+    keys.setMatrixAt(i, m.makeTranslation(-1.5 + c * 0.25, 0.18, -0.42 + r * 0.28));
+    keys.setColorAt(i, new T.Color(c > 9 && r > 1 ? BLUE : i === 0 ? ORANGE : "#fffaf0"));
+  }
+  board.add(keys);
+  const coil = new T.CatmullRomCurve3(
+    Array.from({ length: 90 }, (_, i) => {
+      const k = i / 89,
+        a = k * TAU * 11;
+      return V(1.75 + Math.sin(k * 3) * 0.75, 0.05 + Math.cos(a) * 0.11, -0.2 - k * 1.5 + Math.sin(a) * 0.11);
+    }),
+  );
+  board.add(new T.Mesh(new T.TubeGeometry(coil, 420, 0.04, 6), blue));
+  fuse(group, true, [...eyes, smile]);
+  return {
+    group,
+    head,
+    look(x: number, y: number, time: number) {
+      head.rotation.set(-y * 0.22, x * 0.42, -x * 0.05);
+      face.position.x = x * 0.16;
+      face.position.y = 0.06 + y * 0.1;
+      const blink = time % 3.7 < 0.13 ? 0.1 : 1;
+      eyes.forEach((e) => (e.scale.y = blink));
+    },
+  };
+}
+const leafGeometry = (() => {
+  const g = new T.PlaneGeometry(1, 0.5, 10, 6),
+    p = g.attributes.position;
+  for (let i = 0; i < p.count; i++) {
+    const u = p.getX(i) + 0.5,
+      w = Math.sin(u * Math.PI) ** 0.8,
+      v = p.getY(i) * w;
+    p.setXYZ(i, u, 0.1 * Math.sin(u * 2.4) + Math.abs(v) * 0.35, v);
+  }
+  g.computeVertexNormals();
+  return g;
+})();
+const green = () => new T.MeshStandardMaterial({ color: "#2c7a3d", roughness: 0.55, side: T.DoubleSide });
+function makeOrange(size = 0.5) {
+  const group = new T.Group();
+  const flesh = new T.SphereGeometry(size, 44, 32),
+    p = flesh.attributes.position;
+  // Flattened at the poles, with a dimple where the stem sits.
+  for (let i = 0; i < p.count; i++) {
+    const y = p.getY(i) / size,
+      dimple = y > 0.9 ? (y - 0.9) * 0.9 : 0;
+    p.setXYZ(i, p.getX(i) * 1.02, (y * 0.95 - dimple) * size, p.getZ(i));
+  }
+  flesh.computeVertexNormals();
+  const fruit = new T.Mesh(
+    flesh,
+    surface(new T.MeshPhysicalMaterial({ color: "#f5720c", roughness: 0.5, clearcoat: 0.35, clearcoatRoughness: 0.4 }), "peel", 1.1, 2),
+  );
+  const mat = green(),
+    leaf = new T.Mesh(leafGeometry, mat);
+  leaf.scale.setScalar(size * 1.25);
+  leaf.position.set(0, size * 0.9, 0);
+  leaf.rotation.set(0.1, 0.5, 0.3);
+  const stem = new T.Mesh(new T.CylinderGeometry(size * 0.04, size * 0.06, size * 0.26, 8), mat);
+  stem.position.y = size * 0.95;
+  group.add(fruit, leaf, stem);
+  return fuse(group);
+}
+/** Struck silver: the picture is both colour and relief, so the light finds the edges. */
+function makeMedal() {
+  const group = new T.Group(),
+    silver = surface(new T.MeshStandardMaterial({ color: "#bcc5d3", roughness: 0.3, metalness: 1 }), "brushed", 0.3, 2);
+  const { ctx, texture } = canvas(1024, 1024);
+  ctx.fillStyle = "#c9d2df";
+  ctx.fillRect(0, 0, 1024, 1024);
+  ctx.translate(512, 512);
+  const ring = (radius: number, width: number, color: string) => {
+    ctx.strokeStyle = color; ctx.lineWidth = width;
+    ctx.beginPath(); ctx.arc(0, 0, radius, 0, TAU); ctx.stroke();
+  };
+  ring(470, 20, "#ffffff"); ring(440, 8, "#3a4356"); ring(340, 6, "#3a4356");
+  for (const side of [-1, 1])
+    for (let i = 0; i < 13; i++) {
+      const a = Math.PI / 2 + side * (0.22 + i * 0.185);
+      ctx.save();
+      ctx.rotate(a); ctx.translate(390, 0); ctx.rotate(side * 1.05);
+      ctx.fillStyle = "#39425a"; ctx.beginPath(); ctx.ellipse(3, 4, 44, 15, 0, 0, TAU); ctx.fill();
+      ctx.fillStyle = "#f4f8ff"; ctx.beginPath(); ctx.ellipse(0, 0, 41, 12, 0, 0, TAU); ctx.fill();
+      ctx.restore();
+    }
+  ctx.textAlign = "center"; ctx.textBaseline = "middle"; ctx.fontStretch = "condensed";
+  ctx.font = '900 250px "Mona Sans", sans-serif';
+  ctx.fillStyle = "#ffffff"; ctx.fillText("4×100", -4, -4, 600);
+  ctx.fillStyle = "#1a2136"; ctx.fillText("4×100", 3, 4, 600);
+  ctx.font = '800 62px "Mona Sans", sans-serif';
+  ctx.fillText("RELAY", 0, 168);
+  ctx.fillText("CBSE", 0, -172);
+  texture.anisotropy = 8;
+  const face = new T.MeshStandardMaterial({ color: "#a9b2c2", map: texture, normalMap: relief(ctx.canvas, 4), roughnessMap: smudges(), roughness: 0.34, metalness: 0.95 });
+  const disc = new T.Mesh(new T.CylinderGeometry(1, 1, 0.13, 72), silver);
+  disc.rotation.x = Math.PI / 2;
+  const rim = new T.Mesh(new T.TorusGeometry(0.985, 0.06, 14, 90), silver);
+  group.add(disc, rim);
+  const cloth = surface(new T.MeshStandardMaterial({ color: BLUE, roughness: 0.85 }), "weave", 1.2, 4);
+  for (const side of [1, -1]) {
+    const art = new T.Mesh(new T.CircleGeometry(0.95, 64), face);
+    art.position.z = side * 0.068;
+    if (side < 0) art.rotation.y = Math.PI;
+    group.add(art);
+    for (const x of [-1, 1]) {
+      const strap = box(group, [0.34, 3.4, 0.03], [x * 0.5, 2.6, side * 0.02], 0.014, cloth);
+      strap.rotation.z = -x * 0.3;
+    }
+  }
+  const loop = new T.Mesh(new T.TorusGeometry(0.15, 0.035, 10, 28), silver);
+  loop.position.y = 1.1;
+  group.add(loop);
+  return group;
+}
+/** A limb that swells where the muscle is and narrows at the joint. */
+/**
+ * A sprinter from one skinned body: real proportions, a cut singlet, and a skeleton of thirteen joints.
+ * The body comes from MakeHuman's public-domain base mesh.
+ */
+const SKELETON: [string, string | null][] = [
+  ["hips", null], ["torso", "hips"], ["head", "torso"], ["armL", "torso"], ["foreL", "armL"], ["armR", "torso"], ["foreR", "armR"],
+  ["legL", "hips"], ["shinL", "legL"], ["footL", "shinL"], ["legR", "hips"], ["shinR", "legR"], ["footR", "shinR"],
+];
+type Body = { flesh: T.BufferGeometry; cloth: T.BufferGeometry; parts: [string, number][][]; joints: Record<string, [number, number, number]> };
+let body: Body | null = null;
+function human(): Body {
+  if (body) return body;
+  const model = props.get("runner")!;
+  model.updateMatrixWorld(true);
+  const gather = (names: string[]) => {
+    const list: T.BufferGeometry[] = [], sizes: [string, number][] = [];
+    for (const name of names) {
+      const mesh = model.getObjectByName(name) as T.Mesh,
+        g = new T.BufferGeometry();
+      // Packed integers become plain numbers, so the joints and the skin share one space.
+      for (const [key, size] of [["position", 3], ["normal", 3], ["color", 3], ["uv", 2], ["skinIndex", 4], ["skinWeight", 4]] as const) {
+        const from = mesh.geometry.getAttribute(key);
+        if (!from) continue;
+        const data = new (key === "skinIndex" ? Uint16Array : Float32Array)(from.count * size);
+        for (let i = 0; i < from.count; i++) for (let k = 0; k < size; k++) data[i * size + k] = from.getComponent(i, k);
+        g.setAttribute(key, new T.BufferAttribute(data, size));
+      }
+      g.setIndex(mesh.geometry.index!.clone());
+      g.applyMatrix4(mesh.matrixWorld);
+      sizes.push([name, g.attributes.position.count]);
+      list.push(g);
+    }
+    return [mergeGeometries(list), sizes] as const;
+  };
+  const [flesh, one] = gather(["skin", "hair", "shoe", "sole", "sock", "eyel", "eyer"]),
+    [cloth, two] = gather(["shirt", "shorts"]);
+  return (body = { flesh, cloth, parts: [one, two], joints: model.userData.joints });
+}
+/** The same body in someone's own colours. */
+function dressed(from: T.BufferGeometry, parts: [string, number][], tint: Record<string, T.ColorRepresentation>, office = false) {
+  const g = new T.BufferGeometry();
+  for (const key in from.attributes) g.setAttribute(key, key === "color" ? from.attributes.color.clone() : from.attributes[key]);
+  g.setIndex(from.index);
+  let at = 0;
+  const c = new T.Color(), paint = g.attributes.color as T.BufferAttribute;
+  for (const [name, count] of parts) {
+    c.set(tint[name] ?? "#ffffff");
+    for (const end = at + count; at < end; at++) {
+      if (office && name !== "hair" && name !== "shoe") {
+        // Long sleeves and trousers: the cloth ends at the wrist and the ankle.
+        const joint = SKELETON[from.attributes.skinIndex.getX(at)][0],
+          y = from.attributes.position.getY(at);
+        if (/leg|shin|foot|hips/.test(joint)) { paint.setXYZ(at, 0.012, 0.014, 0.03); continue; }
+        if (/arm|fore/.test(joint) && y > 0.92) { c.set(tint.sleeve); paint.setXYZ(at, c.r, c.g, c.b); c.set(tint[name] ?? "#ffffff"); continue; }
+      }
+      paint.setXYZ(at, paint.getX(at) * c.r, paint.getY(at) * c.g, paint.getZ(at) * c.b);
+    }
+  }
+  return g;
+}
+function makeRunner(shirt: string, shoe: string = ORANGE, tone = "#a5694a", office = false) {
+  const { flesh, cloth, parts, joints } = human(),
+    group = new T.Group(),
+    size = 1.14;
+  const bones: Record<string, T.Bone> = {};
+  for (const [name, parent] of SKELETON) {
+    const bone = (bones[name] = new T.Bone()),
+      from = parent ? joints[parent] : [0, 0, 0];
+    bone.position.set(...(joints[name].map((v, i) => v - from[i]) as [number, number, number]));
+    (parent ? bones[parent] : group).add(bone);
+  }
+  group.updateMatrixWorld(true);
+  const skeleton = new T.Skeleton(SKELETON.map(([name]) => bones[name]));
+  const skin = new T.MeshStandardMaterial({ vertexColors: true, roughness: 0.5 }),
+    kit = surface(new T.MeshStandardMaterial({ vertexColors: true, roughness: 0.72, side: T.DoubleSide }), "weave", 0.6, 22);
+  const dark = office ? new T.Color(0.012, 0.014, 0.03) : new T.Color(shirt).multiplyScalar(0.42);
+  for (const [geometry, material] of [
+    [dressed(flesh, parts[0], { skin: tone, hair: "#120d0b", shoe, sleeve: shirt }, office), skin],
+    [dressed(cloth, parts[1], { shirt, shorts: dark }), kit],
+  ] as const) {
+    const mesh = new T.SkinnedMesh(geometry, material);
+    mesh.frustumCulled = false;
+    mesh.castShadow = mesh.receiveShadow = true;
+    group.add(mesh);
+    mesh.bind(skeleton, new T.Matrix4());
+  }
+  group.scale.setScalar(size);
+  const hand = new T.Object3D();
+  hand.position.set(...(joints.handR.map((v, i) => v - joints.foreR[i]) as [number, number, number]));
+  bones.foreR.add(hand);
+  const thighLong = joints.legL[1] - joints.shinL[1],
+    shinLong = joints.shinL[1] - joints.footL[1],
+    sole = joints.footL[1];
+  return {
+    group,
+    hand,
+    /** phase drives the stride, effort blends from waiting to sprinting, reach holds a hand back. */
+    pose(phase: number, effort: number, reach = 0) {
+      let stand = 0;
+      (["L", "R"] as const).forEach((side, i) => {
+        const a = phase + i * Math.PI,
+          thigh = mix(i ? 0.3 : -0.22, Math.sin(a) * 0.96 + 0.26, effort),
+          knee = mix(i ? 0.42 : 0.2, 0.3 + 1.3 * (0.5 + 0.5 * Math.cos(a)) ** 1.25, effort),
+          push = Math.max(0, -Math.sin(a + 0.35)) * effort;
+        bones["leg" + side].rotation.z = thigh;
+        bones["shin" + side].rotation.z = -knee;
+        // Up on the toes as the foot leaves the ground.
+        bones["foot" + side].rotation.z = mix(knee - thigh, 0.12 - push * 0.75, effort);
+        stand = Math.max(stand, thighLong * Math.cos(thigh) + shinLong * Math.cos(thigh - knee) + push * 0.07);
+        // Arms answer the opposite leg, elbows at a right angle and a little inward.
+        const b = phase + (1 - i) * Math.PI,
+          back = i ? reach : 0,
+          out = i ? 1 : -1;
+        bones["arm" + side].rotation.set(-out * 0.1 * (1 - back), 0, mix(mix(0.1, Math.sin(b) * 0.95 - 0.12, effort), -1.3, back));
+        bones["fore" + side].rotation.set(0, out * 0.32 * effort * (1 - back), mix(mix(0.35, 1.5 + Math.sin(b) * 0.25, effort), 0.06, back));
+      });
+      const lean = mix(0.07, 0.2, effort),
+        turn = Math.sin(phase) * 0.2 * effort;
+      bones.torso.rotation.set(0, turn, -lean);
+      bones.hips.rotation.set(0, -turn * 0.5, 0);
+      bones.head.rotation.set(0, -turn * 0.5, lean * 0.7);
+      // The lower foot carries the weight, then both leave the ground at full stretch.
+      bones.hips.position.y = stand + sole + Math.abs(Math.sin(phase)) ** 2 * 0.1 * effort;
+    },
+  };
+}
+function makeCap(text: string, color: string, ink: string) {
+  const cap = new T.Mesh(capGeometry(1.5, 0.72, 1.2), gloss(color, 0.32));
+  const top = label(text, 1.1, "#ffffff", text.length > 8 ? 79 : 106, 448, 180);
+  (top.material as T.MeshBasicMaterial).color.set(ink);
+  top.rotation.x = -Math.PI / 2;
+  top.position.y = 0.366;
+  cap.add(top);
+  return cap;
+}
+
+/* ---------- Acts ---------- */
+function laptop(): [FilmSet, FilmSet, () => void] {
+  const scene = new T.Scene(),
+    lens = camera();
+  scene.background = new T.Color("#02040b");
+  const model = build(scene);
+  // The model was lit for a bare canvas; with bloom its highlights need less.
+  const lamps = scene.children.filter((o) => o instanceof T.Light);
+  scene.environment?.dispose();
+  scene.environment = room("night");
+  scene.environmentIntensity = 1.25;
+  scene.traverse((o) => {
+    // Bead-blasted aluminium rather than flat grey.
+    if (o instanceof T.Mesh && o.material instanceof T.MeshStandardMaterial && o.material.color.getHexString() === "8292aa" && !o.material.normalMap) {
+      surface(o.material, "plastic", 0.35, 6);
+      o.material.metalness = 0.88;
+    }
+  });
+  const levels = lamps.map((l, i) => l.intensity * (i ? 0.13 : 0.62));
+  // A real walnut desk, lit by the machine standing on it.
+  const wood = tile("walnut").clone();
+  wood.repeat.setScalar(4);
+  wood.colorSpace = T.SRGBColorSpace;
+  wood.needsUpdate = true;
+  const desk = scene.children.at(-1) as T.Mesh<T.PlaneGeometry, T.Material>;
+  desk.material.dispose();
+  const top = surface(new T.MeshStandardMaterial({ map: wood, roughness: 0.6, color: "#d8b294" }), "walnut", 1, 4);
+  desk.material = top;
+  // The desk never hides the name standing behind the laptop.
+  top.depthWrite = false;
+  desk.renderOrder = -2;
+  desk.geometry.dispose();
+  desk.geometry = new T.PlaneGeometry(110, 110);
+  const haze = (scene.fog = new T.Fog("#02040b", 9, 27));
+  // The name stands on the desk behind the machine, lit by its screen.
+  const names: T.Mesh<T.PlaneGeometry, T.MeshBasicMaterial>[] = [];
+  const nameFor = (tall: number) => {
+    const lines = tall ? ["ALLEN", "FRANCIS"] : ["ALLEN FRANCIS"];
+    const { ctx, texture } = canvas(2048, tall ? 1180 : 400);
+    ctx.fillStyle = "#fff";
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    ctx.fontStretch = "condensed";
+    ctx.font = `900 ${tall ? 660 : 372}px "Mona Sans", sans-serif`;
+    lines.forEach((l, i) => ctx.fillText(l, 1024, tall ? 330 + i * 540 : 214, 2030));
+    texture.anisotropy = 4;
+    const mesh = new T.Mesh(
+      new T.PlaneGeometry(1, tall ? 1180 / 2048 : 400 / 2048),
+      new T.MeshBasicMaterial({ map: texture, transparent: true, alphaTest: 0.03, fog: false }),
+    );
+    scene.add(mesh);
+    return mesh;
+  };
+  const fuse = signal(
+    [V(9, 0.06, 7), V(5.5, 0.06, 4.6), V(4.4, 0.06, 2.2), V(3.5, 0.12, 0.66), V(3.2, 0.14, 0.66)],
+    0.018, 0.5, 0.8,
+  );
+  scene.add(fuse.group);
+
+  // Everything picked up along the way ends up on this desk.
+  const keepsakes = new T.Group();
+  scene.add(keepsakes);
+  const pal = makeBuddy();
+  pal.group.scale.setScalar(0.62);
+  pal.group.position.set(4.5, 0, 0.6);
+  pal.group.rotation.y = -0.42;
+  const fruit = makeOrange(0.42);
+  fruit.position.set(-2.5, 0.4, 5);
+  const medal = makeMedal();
+  medal.scale.setScalar(0.55);
+  medal.children.filter((c) => c.position.y > 2).forEach((c) => (c.visible = false));
+  medal.position.set(2.9, 0.5, 4.9);
+  medal.rotation.set(-0.22, -0.45, 0);
+  const cap = makeCap("enter", ORANGE, "#fff");
+  cap.scale.setScalar(0.55);
+  cap.position.set(-1.1, 0.2, 5.2);
+  cap.rotation.y = 0.45;
+  const baton = new T.Mesh(new T.CapsuleGeometry(0.09, 1.1, 8, 20), new T.MeshBasicMaterial({ color: SPARK }));
+  baton.rotation.set(0, 0.5, Math.PI / 2);
+  baton.position.set(1.1, 0.1, 5.3);
+  keepsakes.add(pal.group, fruit, medal, cap, baton);
+  // A lamp and a plant arrive last, long before anyone scrolls this far.
+  const dress = () => {
+    const stand = (name: string, size: number, x: number, z: number, turn: number) => {
+      const thing = scanned(name, size);
+      thing.updateMatrixWorld(true);
+      thing.position.set(x, -new T.Box3().setFromObject(thing).min.y, z);
+      thing.rotation.y = turn;
+      thing.traverse((o) => { if (o instanceof T.Mesh) o.castShadow = o.receiveShadow = true; });
+      keepsakes.add(thing);
+    };
+    stand("lamp", 8.4, 7.4, -2.6, -2.2);
+    stand("plant", 6.3, -1.8, -3.6, 0.4);
+  };
+  // The same lights serve both acts: screen glow at the start, a warm desk lamp at the end.
+  const [front, , lamp] = lamps as [T.DirectionalLight, T.DirectionalLight, T.PointLight];
+  const cool = front.color.clone(), blue = lamp.color.clone(), from = front.position.clone(), low = lamp.position.clone();
+  const ray = beam(V(0, 2, 0.1), V(0, 1.2, 9), 2.2, 5.5, "#3f7dff", 0.1);
+  const air = bokeh(70, [16, 8, 12], "#7fa8ff", 0.13);
+  air.position.set(0, 3, 4);
+  scene.add(ray, air);
+  shadows(scene, front, 9);
+  const boot = (model.screen.material as T.MeshBasicMaterial).map;
+  const desktop = new T.TextureLoader().load(`${import.meta.env.BASE_URL}desktop.webp`);
+  desktop.colorSpace = T.SRGBColorSpace;
+
+  function stage(t: number, f: Frame, end: boolean) {
+    keepsakes.visible = end;
+    (model.screen.material as T.MeshBasicMaterial).map = end ? desktop : boot;
+    model.update(t, lens, false);
+    lamps.forEach((l, i) => (l.intensity = l instanceof T.PointLight ? l.intensity * 0.15 : levels[i]));
+    front.color.set(end ? "#bcd2ff" : cool);
+    front.position.copy(from);
+    lamp.color.copy(blue);
+    lamp.position.copy(low);
+    lamp.distance = end ? 30 : 9;
+    lamp.decay = end ? 1.3 : 1.5;
+    if (end) {
+      front.position.set(-3, 5, 9);
+      front.intensity = 1.1;
+      lamp.color.set("#ffb372");
+      lamp.position.set(6.5, 6, 4);
+      lamp.intensity = 34;
+    }
+    if (end) {
+      lens.position.z += 3.4 * (1 - f.enter) * ramp(0.97 - t, 0, 0.3);
+      lens.position.y += 0.9 * (1 - f.enter) * ramp(0.97 - t, 0, 0.3);
+    }
+    lens.position.x += f.mx * 0.35 * (1 - ramp(t, 0.64, 1));
+    lens.position.y += f.my * 0.18 * (1 - ramp(t, 0.64, 1));
+    lens.updateMatrixWorld();
+    // A phone films the desk from further back; the haze steps back with it.
+    const back = end ? Math.max(0, lens.position.length() - 13) : 0;
+    haze.near = 9 + back;
+    haze.far = 27 + back;
+    lens.userData.focus = end ? lens.position.length() : mix(13, 9, ramp(t, 0.55, 0.7));
+    // Only the layout on screen is painted; the other waits until the phone is turned.
+    if (!end) names[+portrait(f)] ??= nameFor(+portrait(f));
+    names.forEach((mesh, tall) => {
+      mesh.visible = !end && (tall === 1) === portrait(f);
+      if (!mesh.visible) return;
+      const rise = ramp(f.intro, 0, 1),
+        away = 17,
+        half = away * Math.tan(T.MathUtils.degToRad(lens.fov / 2));
+      // Framed like a title card, yet deep enough for the lid to rise in front of it.
+      mesh.position.set(0, half * mix(0.1, tall ? 0.48 : 0.53, rise), -away).applyMatrix4(lens.matrixWorld);
+      mesh.quaternion.copy(lens.quaternion);
+      mesh.scale.setScalar(half * 2 * f.aspect * 0.95 * mix(1.5, 1, rise));
+      mesh.material.opacity = rise * (1 - ramp(t, 0.6, 0.72));
+    });
+    ray.visible = t > 0.3 && t < 0.97;
+    ray.material.uniforms.power.value = 0.1 * ramp(t, 0.3, 0.5) * (1 - ramp(t, 0.75, 0.95));
+    air.position.y = 3 + Math.sin(f.time * 0.15) * 0.6;
+    air.rotation.y = f.time * 0.02;
+    fuse.group.visible = !end;
+    fuse.set(end ? 0 : mix(0.12, 1.3, ramp(t, 0, 0.3)) * f.intro);
+  }
+  return [
+    {
+      scene,
+      camera: lens,
+      shift: (f, s) => (portrait(f) ? [0, -0.06 * (1 - ramp(s, 0.5, 1))] : [0, 0]),
+      update: (s, f) => stage(s <= 1 ? s * 0.84 : mix(0.84, 1, s - 1), f, false),
+    },
+    {
+      scene,
+      camera: lens,
+      shift: (f, s) => {
+        const k = ramp(s, -0.4, 0.35) * (1 - f.enter);
+        return portrait(f) ? [0, 0.17 * k] : [0.135 * k, 0.03 * k];
+      },
+      update(s, f) {
+        stage(Math.max(mix(0.97, 0.625, ramp(s, -0.6, 0.5)), mix(0.625, 1, f.enter)), f, true);
+        pal.look(f.mx, f.my, f.time);
+      },
+    },
+    dress,
+  ];
+}
+
+function buddy(): FilmSet {
+  const scene = new T.Scene(),
+    lens = camera(36);
+  scene.background = new T.Color("#ece6da");
+  scene.environment = room("day");
+  scene.environmentIntensity = 0.3;
+  const key = lights(scene, 1.75, "#4d7dff");
+  const pal = makeBuddy();
+  scene.add(pal.group);
+  const floor = shade(8, 0.5);
+  floor.position.y = 0.02;
+  scene.add(floor);
+  const star = new T.Shape();
+  for (let i = 0; i < 8; i++) {
+    const r = i % 2 ? 0.13 : 0.45,
+      a = (i / 8) * TAU;
+    star[i ? "lineTo" : "moveTo"](Math.cos(a) * r, Math.sin(a) * r);
+  }
+  const starGeometry = new T.ExtrudeGeometry(star, { depth: 0.08, bevelSize: 0.04, bevelThickness: 0.05 });
+  const stars = Array.from({ length: 16 }, (_, i) => {
+    const mesh = new T.Mesh(starGeometry, gloss(i % 5 === 0 ? ORANGE : BLUE, 0.2));
+    const a = i * 2.4;
+    mesh.position.set(Math.cos(a) * (2.9 + rand() * 3), 0.9 + rand() * 4, Math.sin(a) * 2.4 - 1.6);
+    // Keep the sky over the copy clear.
+    if (mesh.position.x < -1) mesh.position.y = Math.max(mesh.position.y, 3.9);
+    mesh.userData = { y: mesh.position.y, k: 0.4 + rand() * 0.8 };
+    scene.add(mesh);
+    return mesh;
+  });
+  // The spark circles him twice, then goes in through the screen.
+  const loop = signal(
+    [
+      ...Array.from({ length: 34 }, (_, i) => {
+        const a = (i / 33) * TAU * 2.25 + 0.6;
+        return V(Math.cos(a) * 2.9, 0.6 + (i / 33) * 2.7, Math.sin(a) * 2.9);
+      }),
+      V(0.9, 2.9, 4.4), V(0, 2.1, 3), V(0, 2.1, 1),
+    ],
+    0.03, 0.28, 1.1,
+  );
+  scene.add(loop.group);
+  shadows(scene, key, 7, 0.01);
+  return {
+    scene,
+    camera: lens,
+    shift: (f, s) => {
+      const k = ramp(s, -0.3, 0.1) * (1 - ramp(s, 0.78, 1));
+      return portrait(f) ? [0, 0.15 * k] : [0.2 * k, 0];
+    },
+    update(s, f) {
+      const land = ramp(s, -1, 0.05),
+        dive = ramp(s, 0.78, 1.75);
+      const far = mix(3.4, 9.6, land) * fit(f, 1.2);
+      const turn = mix(1.5, -0.32, land) + ramp(s, 0.1, 0.78) * 0.5 - dive * 0.18;
+      lens.position.set(
+        mix(Math.sin(turn) * far, 0, dive),
+        mix(2.6, 2.12, dive),
+        mix(Math.cos(turn) * far, 1.12, dive),
+      );
+      lens.lookAt(0, mix(1.75, 2.1, dive), mix(0, 0.9, dive));
+      lens.userData.focus = Math.max(0.4, lens.position.length() - 1.6);
+      pal.group.position.y = Math.sin(f.time * 1.4) * 0.05 * (1 - dive);
+      const calm = 1 - dive;
+      pal.look(f.mx * calm, f.my * calm, f.time);
+      stars.forEach((m, i) => {
+        m.position.y = m.userData.y + Math.sin(f.time * m.userData.k + i) * 0.16;
+        m.rotation.set(0, Math.sin(s * 6 + i) * 0.7, s * 5 * m.userData.k + i);
+        m.scale.setScalar(ramp(s, -0.55 + i * 0.03, -0.1 + i * 0.03) * (1 - ramp(s, 0.7, 0.95)));
+      });
+      loop.set(ramp(s, -0.2, 0.02) * 0.1 + clamp(s, 0, 0.98) * 0.94);
+    },
+  };
+}
+
+/** Where stop i sits, in screen widths from the centre. Shared by the 3D and the copy. */
+export const stops = 5;
+export function stopAt(i: number, p: number, tall: boolean) {
+  const gap = tall ? 1 : 0.6;
+  return 0.95 + i * gap - p * (0.95 + (stops - 1) * gap + 0.12);
+}
+function ribbon(): FilmSet {
+  const scene = new T.Scene(),
+    lens = camera(40);
+  scene.background = new T.Color("#0532c4");
+  scene.environment = room("day");
+  scene.environmentIntensity = 0.42;
+  const key3 = lights(scene, 2.3, "#67b0ff");
+  const silk = new T.ShaderMaterial({
+    transparent: true,
+    depthWrite: false,
+    side: T.DoubleSide,
+    uniforms: { time: { value: 0 }, pan: { value: 0 } },
+    vertexShader: `varying vec2 vUv; varying float fold; uniform float time,pan; attribute float seed;
+void main(){ vUv=uv; vec3 p=position; float x=p.x*.17+pan+seed*1.7;
+ float a=sin(x*1.3+time*.16+seed)*1.3+sin(x*.55-time*.1)*1.7;
+ float twist=x*.8+uv.y*2.6+seed+time*.12;
+ p.y=a+(uv.y-.5)*(2.4+1.7*sin(twist)); p.z+=cos(twist)*1.5; fold=sin(twist*1.0+uv.y*2.);
+ gl_Position=projectionMatrix*modelViewMatrix*vec4(p,1.); }`,
+    fragmentShader: `varying vec2 vUv; varying float fold;
+void main(){ float fibre=.5+.5*sin(vUv.y*150.+fold*9.); float edge=pow(abs(vUv.y-.5)*2.,7.);
+ vec3 c=mix(vec3(.01,.08,.72),vec3(.1,.42,.92),smoothstep(-.3,1.,fold));
+ c+=vec3(.3,.5,.55)*edge*.7+fibre*.03;
+ gl_FragColor=vec4(c,(.2+.36*smoothstep(-.6,1.,fold)+edge*.3)); }`,
+  });
+  for (let i = 0; i < 5; i++) {
+    const g = new T.PlaneGeometry(60, 1, 220, 26);
+    g.setAttribute("seed", new T.BufferAttribute(new Float32Array(g.attributes.position.count).fill(i * 1.37), 1));
+    const mesh = new T.Mesh(g, silk);
+    mesh.position.z = -7 - i * 2.2;
+    mesh.frustumCulled = false;
+    mesh.renderOrder = -i;
+    scene.add(mesh);
+  }
+  const specks = dust(260, [50, 18, 14], "#cfe6ff", 0.1);
+  scene.add(specks);
+
+  const cream = gloss(CREAM, 0.26),
+    blue = gloss("#0c43e8", 0.18),
+    felt = surface(new T.MeshStandardMaterial({ color: "#0b1530", roughness: 0.95 }), "weave", 1, 9),
+    orange = gloss(ORANGE, 0.25);
+  surface(felt, "weave", 1.2, 5);
+  // Four scanned volumes, laid flat and a little untidy.
+  const books = new T.Group(),
+    shelf = props.get("books")!.children.flatMap((c) => (c instanceof T.Mesh || c.children.length ? [c] : []));
+  let pile = -0.62;
+  shelf.forEach((volume, i) => {
+    const book = settle(volume.clone(), 2.35 - i * 0.16),
+      size = new T.Box3().setFromObject(book).getSize(V(0, 0, 0));
+    // Whatever way it was scanned, the thinnest side goes up.
+    if (size.x <= size.y && size.x <= size.z) book.rotation.z = Math.PI / 2;
+    else if (size.z <= size.y) book.rotation.x = Math.PI / 2;
+    const flat = new T.Group();
+    flat.add(book);
+    flat.rotation.y = [0.1, -0.16, 0.24, -0.05][i] + Math.PI / 2;
+    const tall = Math.min(size.x, size.y, size.z);
+    flat.position.y = pile + tall / 2;
+    pile += tall;
+    books.add(flat);
+  });
+  const hat = new T.Group();
+  const crown = new T.Mesh(new T.CylinderGeometry(0.66, 0.74, 0.56, 40), felt);
+  crown.position.y = -0.3;
+  hat.add(crown);
+  box(hat, [2.3, 0.11, 2.3], [0, 0.05, 0], 0.05, felt).rotation.y = Math.PI / 4;
+  const cord = new T.Mesh(
+    new T.TubeGeometry(new T.CatmullRomCurve3([V(0, 0.13, 0), V(0.8, 0.16, 0.25), V(1.35, 0.06, 0.4), V(1.42, -0.7, 0.42)]), 30, 0.032, 8),
+    orange,
+  );
+  const tassel = new T.Mesh(new T.ConeGeometry(0.13, 0.5, 18), orange);
+  tassel.position.set(1.42, -0.9, 0.42);
+  hat.add(cord, tassel);
+  const chip = new T.Group();
+  const circuit = scanned("board", 2.6);
+  chip.add(circuit);
+  const lidHeight = new T.Box3().setFromObject(circuit).max.y;
+  box(chip, [0.86, 0.1, 0.86], [0, lidHeight, 0], 0.03, gloss("#1a1d26", 0.45));
+  const af = label("AF", 0.66, "#dfe6f5", 210, 512);
+  af.rotation.x = -Math.PI / 2;
+  af.position.y = lidHeight + 0.056;
+  chip.add(af);
+  const windows = new T.Group();
+  for (let i = 0; i < 3; i++) {
+    const w = new T.Group();
+    box(w, [2.3, 1.55, 0.09], [0, 0, 0], 0.04, i === 2 ? cream : blue);
+    box(w, [2.3, 0.28, 0.11], [0, 0.66, 0], 0.05, i === 2 ? gloss("#fff") : cream);
+    ["#ff5f57", "#febc2e", "#28c840"].forEach((c, j) => {
+      const dot = new T.Mesh(new T.SphereGeometry(0.05, 14, 10), gloss(c));
+      dot.position.set(-1 + j * 0.15, 0.66, 0.06);
+      w.add(dot);
+    });
+    if (i === 2)
+      [1.5, 1.05, 1.3, 0.7].forEach((l, j) =>
+        box(w, [l, 0.1, 0.03], [-0.95 + l / 2, 0.3 - j * 0.24, 0.05], 0.014, j === 2 ? orange : blue),
+      );
+    w.position.set(i * 0.34 - 0.34, 0.3 - i * 0.3, i * 0.42);
+    windows.add(w);
+  }
+  const key = new T.Group(),
+    brass = surface(new T.MeshStandardMaterial({ color: "#f0a24c", roughness: 0.26, metalness: 1 }), "brushed", 0.5, 1);
+  key.add(new T.Mesh(new T.TorusGeometry(0.52, 0.16, 18, 44), brass));
+  box(key, [0.24, 1.9, 0.24], [0, -1.4, 0], 0.1, brass);
+  box(key, [0.55, 0.22, 0.2], [0.3, -2.15, 0], 0.06, brass);
+  box(key, [0.4, 0.22, 0.2], [0.24, -1.75, 0], 0.06, brass);
+  key.children.forEach((c) => (c.position.y += 0.9));
+  const exhibits = [books, hat, chip, windows, key];
+  const tilt = [0.28, 0.35, 0.85, 0.05, 0];
+  exhibits.forEach((p) => scene.add(p === books || p === chip ? p : fuse(p, true)));
+  const motes = bokeh(60, [26, 12, 8], "#9fd0ff", 0.14);
+  motes.position.z = 3;
+  scene.add(motes);
+  shadows(scene, key3, 12);
+  const line = signal(
+    Array.from({ length: 60 }, (_, i) => V(-30 + i, Math.sin(i * 0.55) * 0.45, -1.6 + Math.cos(i * 0.4) * 0.8)),
+    0.032, 0.35, 1.2,
+  );
+  scene.add(line.group);
+  return {
+    scene,
+    camera: lens,
+    shift: (f) => [0, portrait(f) ? 0.15 : 0.12],
+    update(s, f) {
+      const tall = portrait(f),
+        z = tall ? 13 : 10.5;
+      const width = 2 * z * Math.tan(T.MathUtils.degToRad(20)) * f.aspect;
+      lens.position.set(f.mx * 0.5, f.my * 0.3, z);
+      lens.lookAt(0, 0, 0);
+      lens.userData.focus = z - 0.6;
+      exhibits.forEach((p, i) => {
+        const x = stopAt(i, s, tall);
+        p.position.set(x * width, Math.sin(f.time * 0.9 + i) * 0.13, 0);
+        p.rotation.set(tilt[i], -x * 2.2 + 0.35 + Math.sin(f.time * 0.5 + i) * 0.12, i === 4 ? 0.5 : 0);
+        p.scale.setScalar(Math.max(0.001, 1.12 * (1 - ramp(Math.abs(x), 0.3, 0.75) * 0.7)) * (tall ? 0.95 : 1));
+      });
+      silk.uniforms.time.value = f.time;
+      silk.uniforms.pan.value = s * 3.2;
+      specks.position.x = -s * 9;
+      motes.position.x = -s * 16 + 5;
+      line.group.position.x = -s * 1.5;
+      line.set(0.54 + Math.sin(f.time * 0.7) * 0.012);
+    },
+  };
+}
+
+function fridge(): FilmSet {
+  const scene = new T.Scene(),
+    lens = camera(38);
+  const outside = new T.Color("#bcd8f2"),
+    inside = new T.Color("#041c52");
+  const air = new T.Color();
+  scene.background = air;
+  scene.fog = new T.Fog("#bcd8f2", 14, 46);
+  scene.environment = room("day");
+  scene.environmentIntensity = 0.3;
+  const sun = lights(scene, 1.5, "#9fd0ff");
+  const shell = surface(gloss("#1a5bff", 0.2), "drops", 0.5, 2),
+    lining = gloss("#f4f9ff", 0.5);
+  const body = new T.Group();
+  scene.add(body);
+  const W = 3,
+    H = 5,
+    D = 2.4;
+  for (const x of [-1, 1]) box(body, [0.24, H, D], [(x * (W - 0.24)) / 2, H / 2, 0], 0.1, shell);
+  for (const y of [0.13, H - 0.13]) box(body, [W, 0.26, D], [0, y, 0], 0.1, shell);
+  const back = new T.Mesh(
+    new T.PlaneGeometry(W, H),
+    new T.MeshBasicMaterial({ color: new T.Color(0.42, 0.66, 0.95), transparent: true }),
+  );
+  back.position.set(0, H / 2, -D / 2 + 0.05);
+  body.add(back);
+  const shelves = [1.5, 2.75, 3.85].map((y) => {
+    const shelf = box(body, [W - 0.5, 0.05, D - 0.5], [0, y, -0.15], 0.02,
+      new T.MeshStandardMaterial({ color: "#a9d6ff", transparent: true, opacity: 0.55, roughness: 0.1 }));
+    return shelf;
+  });
+  const door = new T.Group();
+  door.position.set(W / 2, H / 2, D / 2 + 0.02);
+  body.add(door);
+  box(door, [W, H, 0.3], [-W / 2, 0, 0.15], 0.14, shell);
+  box(door, [W - 0.5, H - 0.5, 0.12], [-W / 2, 0, -0.01], 0.05, lining);
+  for (const y of [-1.3, 0.3]) box(door, [W - 0.8, 0.42, 0.36], [-W / 2, y, -0.2], 0.06, lining);
+  const chrome = gloss("#eef3fb", 0.12, 0.95);
+  box(door, [0.13, 1.5, 0.15], [0.34 - W, 0.5, 0.42], 0.06, chrome);
+  const badge = label("SMRIDGE", 1.3, "#ffffff");
+  badge.position.set(-W / 2, 1.9, 0.306);
+  door.add(badge);
+  const cold = new T.PointLight("#cfeaff", 0, 14, 1.2);
+  cold.position.set(0, 3.6, 0.9);
+  scene.add(cold);
+  const food: T.Object3D[] = [];
+  const place = (o: T.Object3D, x: number, y: number, z: number) => {
+    o.position.set(x, y, z);
+    o.userData = { home: V(x, y, z), drift: V((rand() - 0.5) * 26, (rand() - 0.5) * 15, -17 - rand() * 9), k: rand() };
+    scene.add(o);
+    food.push(o);
+  };
+  for (const [x, z] of [[-0.75, 0.1], [0, 0.35], [0.75, 0.05], [-0.35, -0.5], [0.45, -0.5]])
+    place(makeOrange(0.36), x, 1.86, z);
+  place(makeOrange(0.36), 0.05, 2.38, -0.1);
+  // Scanned fruit, each one turned so no two look copied.
+  const stock = (name: string, size: number, x: number, y: number, z: number, turn: number) => {
+    const o = new T.Group(),
+      fruit = scanned(name, size);
+    fruit.rotation.y = turn;
+    o.add(fruit);
+    place(o, x, y + size * 0.42, z);
+  };
+  stock("apple", 0.56, -0.86, 2.78, 0.2, 0.4);
+  stock("apple", 0.54, -0.3, 2.78, 0.34, 2.1);
+  stock("apple", 0.55, -0.56, 2.78, -0.36, 4);
+  stock("pomegranate", 0.66, 0.34, 2.78, 0.12, 1);
+  stock("pomegranate", 0.62, 0.92, 2.78, -0.1, 3.4);
+  stock("lime", 0.36, -0.86, 3.88, 0.2, 0.3);
+  stock("lime", 0.34, -0.48, 3.88, 0.3, 2.2);
+  stock("avocado", 0.5, 0, 3.88, 0.1, 1.2);
+  stock("kiwi", 0.36, 0.44, 3.88, 0.24, 0.7);
+  stock("lychee", 0.3, 0.8, 3.88, 0.28, 0.2);
+  stock("lychee", 0.29, 1.0, 3.88, -0.02, 2.5);
+  // A glass bottle, half full, sweating a little.
+  const turned = (points: number[][], mat: T.Material) => new T.Mesh(new T.LatheGeometry(points.map(([x, y]) => new T.Vector2(x, y)), 32), mat);
+  const bottle = new T.Group();
+  bottle.add(
+    turned([[0.001, -0.46], [0.24, -0.45], [0.25, 0.02], [0.001, 0.02]], gloss("#f08a1c", 0.2)),
+    turned(
+      [[0.001, -0.5], [0.27, -0.49], [0.29, -0.44], [0.29, 0.14], [0.25, 0.28], [0.12, 0.42], [0.11, 0.6], [0.13, 0.62]],
+      surface(new T.MeshPhysicalMaterial({ color: "#dff1ff", roughness: 0.05, transparent: true, opacity: 0.3, clearcoat: 1, clearcoatRoughness: 0.03, side: T.DoubleSide, depthWrite: false }), "drops", 2, 2),
+    ),
+    turned([[0.001, 0.58], [0.15, 0.58], [0.15, 0.7], [0.001, 0.7]], gloss(BLUE, 0.3)),
+  );
+  place(bottle, -0.78, 0.8, 0.15);
+  const milk = new T.Group();
+  box(milk, [0.56, 0.8, 0.56], [0, -0.12, 0], 0.03, gloss("#f6f4ee", 0.5));
+  const roof = new T.Mesh(new T.CylinderGeometry(0.06, 0.395, 0.26, 4), gloss("#f6f4ee", 0.5));
+  roof.rotation.y = Math.PI / 4;
+  roof.position.y = 0.4;
+  roof.scale.z = 1;
+  milk.add(roof);
+  box(milk, [0.56, 0.12, 0.05], [0, 0.56, 0], 0.01, gloss(BLUE, 0.4));
+  const side = label("MILK", 0.5, BLUE, 200, 640);
+  side.position.set(0, -0.05, 0.285);
+  milk.add(side);
+  place(milk, 0.5, 0.86, 0.1);
+  const shellWhite = gloss("#e9c7a2", 0.55);
+  for (let i = 0; i < 5; i++) {
+    const egg = new T.Mesh(new T.SphereGeometry(0.15, 20, 16), shellWhite);
+    egg.scale.y = 1.25;
+    egg.position.set(-W / 2 - 0.84 + i * 0.42, 0.56, -0.2);
+    door.add(egg);
+  }
+  const anchors: Record<string, T.Vector3> = {
+    t0: V(-1.25, 4.35, 1.2), t1: V(-1.25, 3.4, 1.2), t2: V(-1.25, 2.3, 1.2), t3: V(-1.25, 1.1, 1.2),
+  };
+  const sensors = [0, 1, 2, 3].map((i) => {
+    const at = anchors["t" + i],
+      pod = new T.Group();
+    box(pod, [0.3, 0.2, 0.1], [0, 0, 0], 0.03, gloss(INK));
+    const led = new T.Mesh(new T.SphereGeometry(0.035, 12, 8), new T.MeshBasicMaterial({ color: SPARK }));
+    led.position.set(0.08, 0.03, 0.06);
+    pod.add(led);
+    pod.position.copy(at);
+    scene.add(pod);
+    return pod;
+  });
+  // Three models in the cold: the request is passed along until one answers.
+  const Z = -15;
+  const models = [0, 1, 2].map((i) => {
+    const g = new T.Group(),
+      shellMat = gloss("#4f8dff", 0.15);
+    const core = new T.Mesh(new T.IcosahedronGeometry(0.85, 1), shellMat);
+    const cage = new T.Mesh(
+      new T.IcosahedronGeometry(1.25, 1),
+      new T.MeshBasicMaterial({ color: "#a8d0ff", wireframe: true, transparent: true, opacity: 0.35 }),
+    );
+    g.add(core, cage);
+    scene.add(g);
+    anchors["m" + i] = V(0, 0, 0);
+    return { g, core, cage, shellMat };
+  });
+  const strip = box(body, [W - 0.9, 0.05, 0.08], [0, H - 0.3, 0.85], 0.02, glow(1.4, 2.1, 2.8));
+  strip.visible = true;
+  for (const x of [-1.1, 1.1]) box(body, [0.35, 0.16, 0.5], [x, -0.05, 0.7], 0.04, gloss(INK));
+  const spill = beam(V(0, 2.6, 0.9), V(-0.6, 1.4, 8.5), 1.3, 3.9, "#bfe4ff", 0.3);
+  scene.add(spill);
+  fuse(door);
+  fuse(body, false, [strip]);
+  shadows(scene, sun, 7, -0.12, body);
+  const flakes = dust(700, [26, 18, 44], "#ffffff", 0.11);
+  flakes.position.z = -8;
+  scene.add(flakes);
+  const runner = spark(1.5);
+  scene.add(runner);
+  const limited = new T.Color("#39435c"),
+    ready = new T.Color("#4f8dff"),
+    chosen = new T.Color(ORANGE);
+  const target = V(0, 0, 0);
+  return {
+    scene,
+    camera: lens,
+    anchors,
+    shift: (f, s) => {
+      const k = ramp(s, -0.5, 0) * (1 - ramp(s, 0.36, 0.5));
+      return portrait(f) ? [0, mix(-0.01, 0.12, k)] : [0.19 * k, 0];
+    },
+    update(s, f) {
+      const open = ramp(s, 0.02, 0.24),
+        dive = ramp(s, 0.36, 0.58),
+        tall = portrait(f),
+        zoom = fit(f, 1.1);
+      const out = mix(13.5, 10, ramp(s, -1, 0.3)) * zoom;
+      const angle = mix(-0.75, -0.16, ramp(s, -1, 0.35)) * (1 - dive);
+      const end = Z + (tall ? 24 : 10.4);
+      lens.position.set(
+        Math.sin(angle) * out + f.mx * 0.4 * (1 - dive * 0.5),
+        mix(3.1, 2.7, dive) + f.my * 0.25,
+        mix(Math.cos(angle) * out, end, dive) - ramp(s, 1, 2) * 4,
+      );
+      lens.lookAt(0, mix(2.5, 2.6, dive), mix(0, Z, dive));
+      lens.userData.focus = mix(out - 1, lens.position.z - Z, dive);
+      door.rotation.y = open * 2.05;
+      cold.intensity = open * 5 * (1 - ramp(s, 0.36, 0.46));
+      (back.material as T.MeshBasicMaterial).opacity = 1 - ramp(s, 0.38, 0.46);
+      back.visible = s < 0.46;
+      air.copy(outside).lerp(inside, ramp(s, 0.37, 0.48));
+      scene.fog!.color.copy(air);
+      spill.visible = open > 0.02 && s < 0.46;
+      spill.material.uniforms.power.value = 0.13 * open * (1 - ramp(s, 0.34, 0.44));
+      const inHull = s < 0.54;
+      body.visible = inHull;
+      sensors.forEach((p, i) => p.scale.setScalar(Math.max(0.001, ramp(s, 0.16 + i * 0.03, 0.22 + i * 0.03) * (1 - dive))));
+      food.forEach((o) => {
+        const { home, drift, k } = o.userData;
+        const loose = ramp(s, 0.33 + k * 0.05, 0.62);
+        o.position.copy(home).addScaledVector(drift, loose);
+        o.position.y += Math.sin(f.time * 0.8 + k * 9) * 0.12 * loose;
+        o.rotation.set(loose * 4 * k, k * 3 + loose * 3, loose * 2);
+      });
+      flakes.rotation.z = s * 0.4;
+      flakes.position.y = ((-f.time * 0.12) % 2) + 2;
+      const gap = tall ? 3.1 : 4.3;
+      models.forEach(({ g, core, cage, shellMat }, i) => {
+        const o = (i - 1) * gap;
+        g.position.set(tall ? 0 : o, tall ? 2.6 - o : 3.2, Z);
+        const live = ramp(s, 0.43 + i * 0.03, 0.54 + i * 0.03);
+        g.scale.setScalar(Math.max(0.001, live * 0.88));
+        const busy = i === 0 ? ramp(s, 0.62, 0.64) : i === 1 ? ramp(s, 0.69, 0.71) : 0,
+          won = i === 2 ? ramp(s, 0.76, 0.8) : 0;
+        shellMat.color.copy(ready).lerp(limited, busy).lerp(chosen, won);
+        shellMat.emissive.copy(chosen).multiplyScalar(won * 1.2);
+        core.rotation.set(f.time * 0.3, f.time * (0.4 + won * 2), 0);
+        cage.rotation.set(-f.time * 0.2, -f.time * 0.3, 0);
+        cage.scale.setScalar(1 + won * 0.25 + Math.sin(busy * Math.PI) * 0.35);
+        anchors["m" + i].copy(g.position).add(tall ? V(2.45, 0.4, 0) : V(0, -1.45, 0));
+      });
+      const hop = (a: number, b: number) => ramp(s, a, b);
+      const leg = hop(0.55, 0.62) + hop(0.65, 0.69) + hop(0.72, 0.76);
+      const from = Math.min(2, Math.floor(leg)),
+        u = leg - from;
+      const spot = (i: number) =>
+        i < 0 ? target.set(tall ? 0 : -9, 3, Z + 7) : target.copy(models[i].g.position).add(V(0, 0, 1.2));
+      runner.position.copy(spot(from - 1));
+      runner.position.lerp(spot(from), u);
+      runner.position.y += Math.sin(u * Math.PI) * (from ? 1.5 : 0);
+      runner.visible = s > 0.53 && leg < 3;
+    },
+  };
+}
+
+function corridor(): FilmSet {
+  const scene = new T.Scene(),
+    lens = camera(54);
+  scene.background = new T.Color("#04051c");
+  scene.fog = new T.Fog("#04051c", 8, 46);
+  scene.environment = room("night");
+  scene.environmentIntensity = 0.5;
+  lights(scene, 1.1, "#5a5cff");
+  const count = 34,
+    step = 2.4,
+    post = new T.InstancedMesh(new T.BoxGeometry(1, 1, 1), new T.MeshBasicMaterial(), count * 6);
+  const m = new T.Matrix4(),
+    tint = new T.Color();
+  let n = 0;
+  for (let i = 0; i < count; i++) {
+    const z = -i * step,
+      hot = i % 3 === 0;
+    const c = hot ? [0.75, 0.62, 3.4] : [0.05, 0.08, 0.42];
+    for (const flip of [1, -1]) {
+      const k = flip > 0 ? 1 : 0.28,
+        t = hot ? 0.055 : 0.03;
+      for (const x of [-3.1, 3.1]) {
+        post.setMatrixAt(n, m.makeScale(t, 4, t).setPosition(x, 2 * flip, z));
+        post.setColorAt(n++, tint.setRGB(c[0] * k, c[1] * k, c[2] * k));
+      }
+      post.setMatrixAt(n, m.makeScale(6.2, t, t).setPosition(0, 4 * flip, z));
+      post.setColorAt(n++, tint.setRGB(c[0] * k, c[1] * k, c[2] * k));
+    }
+  }
+  post.frustumCulled = false;
+  scene.add(post);
+  const length = count * step;
+  const floor = new T.Mesh(
+    new T.PlaneGeometry(6.4, length),
+    surface(new T.MeshStandardMaterial({ color: "#0a0c30", roughness: 0.3, metalness: 0.6, transparent: true, opacity: 0.74 }), "floor", 0.8, 1),
+  );
+  tileUp(floor.geometry, 2, length / 3.2);
+  floor.rotation.x = -Math.PI / 2;
+  floor.position.z = -length / 2;
+  scene.add(floor);
+  const pane = new T.MeshStandardMaterial({ color: "#3e48ff", roughness: 0.06, metalness: 0.3, transparent: true, opacity: 0.16, side: T.DoubleSide, depthWrite: false });
+  for (const x of [-3.1, 3.1]) {
+    const wall = new T.Mesh(new T.PlaneGeometry(length, 4), pane);
+    wall.rotation.y = Math.PI / 2;
+    wall.position.set(x, 2, -length / 2);
+    scene.add(wall);
+  }
+  const desk = gloss("#20265e", 0.4);
+  for (let i = 0; i < 18; i++) {
+    const side = i % 2 ? 1 : -1;
+    box(scene, [1.5, 0.08, 0.9], [side * 4.5, 0.85, -i * 4], 0.03, desk);
+    box(scene, [0.7, 0.45, 0.04], [side * 4.5, 1.2, -i * 4 - 0.1], 0.02, i % 4 ? desk : glow(0.25, 0.4, 1.6));
+  }
+  const roles = ["JOB SEEKER", "EMPLOYER", "ADMIN"];
+  const gates = roles.map((name, i) => {
+    const z = -13 - i * 17,
+      g = new T.Group();
+    g.position.z = z;
+    scene.add(g);
+    const frame = glow(0.9, 0.95, 2.6);
+    for (const x of [-3.05, 3.05]) box(g, [0.1, 4, 0.14], [x, 2, 0], 0.03, frame);
+    const glass = new T.MeshStandardMaterial({ color: "#6a78ff", roughness: 0.1, transparent: true, opacity: 0.5, side: T.DoubleSide });
+    const leaves = [-1, 1].map((x) => {
+      const leaf = box(g, [3, 3.9, 0.08], [x * 1.5, 1.95, 0], 0.03, glass);
+      box(leaf as unknown as T.Group, [0.06, 1.2, 0.16], [-x * 1.3, 0, 0], 0.02, frame);
+      return leaf;
+    });
+    const sign = label(name, 4.4, "#ffffff", 140);
+    sign.position.set(0, 3.25, 0.12);
+    g.add(sign);
+    const person = makeRunner([BLUE, "#7c4dff", "#eef1ff"][i], "#15182c", ["#a5694a", "#b87a58", "#8f5a40"][i], true);
+    person.pose(0, 0);
+    person.group.position.set(i % 2 ? -2.2 : 2.2, 0, -1.8);
+    person.group.rotation.y = i % 2 ? -0.9 : -2.2;
+    g.add(person.group);
+    // Every gate is watched.
+    for (const x of [-2.6, 2.6]) {
+      const watcher = scanned("eye", 0.62);
+      watcher.position.set(x, 3.62, 0.34);
+      watcher.rotation.set(0.34, -x * 0.16, 0, "YXZ");
+      g.add(watcher);
+    }
+    return { z, leaves, sign, person };
+  });
+  const path = signal(
+    Array.from({ length: 50 }, (_, i) => V(Math.sin(i * 0.5) * 0.9, 1.5 + Math.cos(i * 0.37) * 0.5, 4 - i * 1.5)),
+    0.022, 0.12, 1,
+  );
+  scene.add(path.group);
+  const haze = bokeh(120, [6, 4, 80], "#8b86ff", 0.13);
+  haze.position.set(0, 2, -36);
+  const far = beam(V(0, 2.2, -74), V(0, 1.9, -40), 1.2, 3.4, "#6f6bff", 0.28);
+  scene.add(haze, far);
+  fuse(scene);
+  const light = new T.PointLight("#ff7a22", 6, 10, 1.6);
+  scene.add(light);
+  return {
+    scene,
+    camera: lens,
+    shift: () => [0, 0],
+    update(s, f) {
+      // Ease off in front of each door, then push through it.
+      const k = clamp(s, 0, 1) * 3,
+        i = Math.min(2, Math.floor(k)),
+        u = k - i;
+      const z =
+        s < 0 ? mix(9, 1, s + 1)
+        : s > 1 ? mix(-50, -66, s - 1)
+        : 1 - i * 17 - (u < 0.62 ? ramp(u, 0, 0.62) * 7.2 : 7.2 + ramp(u, 0.62, 1) * 9.8);
+      lens.position.set(f.mx * 0.5 + Math.sin(z * 0.16) * 0.3, 1.75 + f.my * 0.2, z);
+      lens.rotation.set(f.my * 0.03, -f.mx * 0.07, Math.sin(z * 0.11) * 0.05 * (1 + ramp(s, 1, 2) * 4));
+      lens.userData.focus = 6.5;
+      gates.forEach(({ leaves, sign, z: at, person }, j) => {
+        const near = ramp(z, at + 8.4, at + 3.6);
+        const open = j === i || z < at ? 1 - near : near < 1 ? 1 - near : 0;
+        leaves.forEach((l, side) => (l.position.x = (side ? 1 : -1) * (1.5 + open * 2.75)));
+        sign.position.y = 3.25 + open * 0.3;
+        person.pose(f.time + j, 0);
+      });
+      path.set(clamp((8.5 - z) / 73.5, 0, 1) + 0.045);
+      light.position.copy(path.at);
+    },
+  };
+}
+
+function volt(): FilmSet {
+  const scene = new T.Scene(),
+    lens = camera(40);
+  scene.background = new T.Color("#010208");
+  scene.fog = new T.Fog("#010208", 16, 42);
+  scene.environment = room("night");
+  scene.environmentIntensity = 1.1;
+  const key5 = lights(scene, 2.2, "#3b5dff");
+  const steel = gloss("#7d8699", 0.24, 0.95),
+    dark = gloss("#22262f", 0.4, 0.9),
+    knurl = surface(new T.MeshStandardMaterial({ color: "#8a6a4a", roughness: 0.35, metalness: 1 }), "knurl", 2.4, 3);
+  surface(steel, "brushed", 0.7, 2);
+  const profile = [[0, 0], [0.05, 0], [0.13, 0.35], [0.42, 1.15], [0.44, 1.2], [0.62, 1.25], [0.62, 1.7], [0.52, 1.75], [0.52, 1.95], [1, 2.05], [1, 2.9], [0.86, 2.95], [0.86, 3.1], [1.15, 3.2], [1.15, 5.6]];
+  const lathe = new T.LatheGeometry(profile.map(([x, y]) => new T.Vector2(x, y)), 64);
+  const probes = [-1, 1].map((side) => {
+    const g = new T.Group();
+    const tip = new T.Mesh(lathe, steel);
+    tip.rotation.z = (-side * Math.PI) / 2;
+    g.add(tip);
+    const grip = new T.Mesh(new T.CylinderGeometry(1.1, 1.1, 1.2, 64, 1, true), knurl);
+    grip.rotation.z = Math.PI / 2;
+    grip.position.x = side * 4.9;
+    g.add(grip);
+    for (let i = 0; i < 9; i++) {
+      const ring = new T.Mesh(new T.TorusGeometry(1.15, 0.035, 8, 60), dark);
+      ring.rotation.y = Math.PI / 2;
+      ring.position.x = side * (3.5 + i * 0.24);
+      g.add(ring);
+    }
+    scene.add(fuse(g));
+    return g;
+  });
+  const SEG = 70;
+  const bolts = Array.from({ length: 7 }, (_, i) => {
+    const g = new T.BufferGeometry();
+    g.setAttribute("position", new T.BufferAttribute(new Float32Array((SEG + 1) * 6), 3));
+    const index: number[] = [];
+    for (let j = 0; j < SEG; j++) index.push(j * 2, j * 2 + 1, j * 2 + 2, j * 2 + 1, j * 2 + 3, j * 2 + 2);
+    g.setIndex(index);
+    const mesh = new T.Mesh(g, new T.MeshBasicMaterial({
+      color: i ? new T.Color(0.5, 0.65, 4.2) : new T.Color(2.6, 2.9, 5.5),
+      side: T.DoubleSide, transparent: true, depthWrite: false,
+    }));
+    mesh.frustumCulled = false;
+    scene.add(mesh);
+    return mesh;
+  });
+  // Twelve sample kilowatt-hours: one tower, then three appliances.
+  const split = [6, 4, 2],
+    colors = ["#2f6bff", "#9dc4ff", ORANGE];
+  const cubes: { mesh: T.Mesh; group: number; level: number; index: number }[] = [];
+  const cube = new RoundedBoxGeometry(0.92, 0.42, 0.92, 4, 0.08);
+  split.forEach((count, g) => {
+    for (let i = 0; i < count; i++) {
+      const mat = gloss("#2f6bff", 0.18);
+      const mesh = new T.Mesh(cube, mat);
+      scene.add(mesh);
+      cubes.push({ mesh, group: g, level: i, index: cubes.length });
+    }
+  });
+  const grid = new T.GridHelper(60, 60, "#1b2d8a", "#0b1440");
+  grid.position.y = -3.05;
+  scene.add(grid);
+  const flash = new T.PointLight("#6d83ff", 0, 22, 1.3);
+  flash.position.set(0, 0.3, 2);
+  scene.add(flash);
+  const ash = bokeh(70, [18, 9, 10], "#7f8dff", 0.14);
+  ash.position.z = 3;
+  const top = beam(V(0, 9, 0), V(0, -3, 0), 0.5, 3.6, "#4d6bff", 0.22);
+  scene.add(ash, top);
+  shadows(scene, key5, 9);
+  const anchors: Record<string, T.Vector3> = { v0: V(0, 0, 0), v1: V(0, 0, 0), v2: V(0, 0, 0) };
+  const ember = spark(1.5);
+  scene.add(ember);
+  const white = new T.Color("#dfe9ff"),
+    wide = new T.Color();
+  return {
+    scene,
+    camera: lens,
+    anchors,
+    shift: (f, s) => {
+      const k = ramp(s, 0.3, 0.45);
+      return portrait(f) ? [0, mix(0.06, 0.13, k)] : [0.2 * k, 0];
+    },
+    update(s, f) {
+      const zoom = fit(f, 1.25),
+        built = ramp(s, 0.28, 0.5),
+        apart = ramp(s, 0.6, 0.78);
+      const a = mix(-0.5, 0, ramp(s, -1, 0.1)) + built * 0.42 - apart * 0.5;
+      const d = (mix(7, 9.4, ramp(s, -1, 0.2)) + built * 2.6) * zoom + ramp(s, 1, 2) * 6;
+      lens.position.set(Math.sin(a) * d + f.mx * 0.5, 0.4 + built * 2.2 + f.my * 0.3, Math.cos(a) * d);
+      lens.lookAt(0, mix(0, -0.35, built), 0);
+      lens.userData.focus = d - 0.4;
+      const reach = 1.25 + ramp(s, 0.24, 0.5) * 9;
+      probes.forEach((p, i) => {
+        p.position.x = (i ? 1 : -1) * reach;
+        p.rotation.x = s * 2.4 * (i ? 1 : -1);
+      });
+      const live = (1 - ramp(s, 0.28, 0.4)) * ramp(s, -0.55, -0.2),
+        tick = Math.floor(f.time * 22);
+      bolts.forEach((b, i) => {
+        b.visible = live > 0.02;
+        if (!b.visible) return;
+        const at = b.geometry.attributes.position as T.BufferAttribute,
+          thick = (i ? 0.011 : 0.03) * live;
+        for (let j = 0; j <= SEG; j++) {
+          const u = j / SEG,
+            bow = Math.sin(u * Math.PI),
+            seed = i * 31 + tick * 7;
+          const y =
+            (Math.sin(u * 9 + seed) * 0.32 + Math.sin(u * 23 + seed * 1.7) * 0.13 + Math.sin(u * 61 + seed * 2.3) * 0.055) *
+            bow * (0.35 + i * 0.24);
+          const x = mix(-reach, reach, u);
+          at.setXYZ(j * 2, x, y - thick, Math.sin(seed + u * 7) * 0.2 * bow);
+          at.setXYZ(j * 2 + 1, x, y + thick, Math.sin(seed + u * 7) * 0.2 * bow);
+        }
+        at.needsUpdate = true;
+      });
+      flash.intensity = live * (34 + Math.sin(tick * 12.3) * 20) + built * 12;
+      top.material.uniforms.power.value = 0.22 * built;
+      ash.rotation.y = f.time * 0.03;
+      const gap = portrait(f) ? 1.55 : 1.9;
+      cubes.forEach(({ mesh, group, level, index }) => {
+        const drop = ramp(s, 0.28 + index * 0.014, 0.4 + index * 0.014),
+          leave = ramp(s, 1.0 + index * 0.02, 1.5 + index * 0.02);
+        const x = (group - 1) * gap * apart,
+          y = -2.82 + mix(index, level, apart) * 0.46;
+        mesh.position.set(x, y + (1 - drop) * 8 + Math.sin(apart * Math.PI) * 0.5 + leave * 9, 0);
+        mesh.rotation.y = (1 - drop) * 3 + apart * Math.PI * 0.5 + leave * 2;
+        mesh.visible = drop > 0.01;
+        (mesh.material as T.MeshStandardMaterial).color
+          .copy(white)
+          .lerp(wide.set(colors[group]), ramp(s, 0.56 + group * 0.03, 0.68 + group * 0.03));
+      });
+      split.forEach((count, g) => anchors["v" + g].set((g - 1) * gap * apart, -2.82 + count * 0.46 + 0.3, 0));
+      const jump = ramp(s, 0.24, 0.32);
+      ember.position.set(mix(mix(-1.25, 1.25, 0.5 + 0.5 * Math.sin(f.time * 3)), 0, jump), mix(0, 3.1, ramp(s, 0.3, 0.5)), 0.3);
+      ember.visible = s > -0.4 && s < 0.99;
+    },
+  };
+}
+
+export const stack: [string, string[]][] = [
+  ["Languages", ["Java", "Python", "JavaScript", "C", "Dart", "PHP"]],
+  ["Frontend", ["React", "Flutter", "Three.js", "GSAP", "Framer Motion"]],
+  ["Backend", ["Node.js", "Express", "Spring Boot", "FastAPI", "REST", "JWT", "Socket.IO"]],
+  ["Data and tooling", ["PostgreSQL", "MongoDB", "Firebase", "Git", "GitHub", "Docker"]],
+  ["Applied AI", ["Groq API", "Llama", "RAG", "Semantic search"]],
+];
+function keycaps(): FilmSet {
+  const scene = new T.Scene(),
+    lens = camera(34);
+  scene.background = new T.Color("#e9e2d4");
+  scene.environment = room("day");
+  scene.environmentIntensity = 0.27;
+  const key6 = lights(scene, 1.7, "#86a8ff");
+  const all = stack.flatMap(([, list], group) => list.map((text) => ({ text, group })));
+  const columns = 7,
+    rows = Math.ceil(all.length / columns);
+  const base = new T.Group();
+  scene.add(base);
+  const plate = box(base, [columns * 1.62 + 0.7, 0.6, rows * 1.32 + 0.7], [0, -0.55, 0], 0.26, gloss("#1a50ee", 0.25));
+  const floor = shade(22, 0.42);
+  floor.position.y = -0.9;
+  base.add(floor);
+  // The switches the caps sit on, seen when a row lifts.
+  const housing = new T.InstancedMesh(new RoundedBoxGeometry(0.86, 0.3, 0.86, 2, 0.06), gloss("#10162b", 0.5), all.length),
+    stem = new T.InstancedMesh(new T.BoxGeometry(0.26, 0.34, 0.26), gloss(ORANGE, 0.45), all.length),
+    spot = new T.Matrix4();
+  plate.add(housing, stem);
+  all.forEach((_, i) => {
+    const x = ((i % columns) - (columns - 1) / 2) * 1.62, z = (Math.floor(i / columns) - (rows - 1) / 2) * 1.32;
+    housing.setMatrixAt(i, spot.makeTranslation(x, 0.36, z));
+    stem.setMatrixAt(i, spot.makeTranslation(x, 0.52, z));
+  });
+  const caps = all.map(({ text, group }, i) => {
+    const cap = makeCap(text, "#fffaf0", INK);
+    const column = i % columns,
+      row = Math.floor(i / columns);
+    base.add(cap);
+    return {
+      cap, group,
+      ink: (cap.children[0] as T.Mesh).material as T.MeshBasicMaterial,
+      home: V((column - (columns - 1) / 2) * 1.62, 0.12, (row - (rows - 1) / 2) * 1.32),
+      from: V((rand() - 0.5) * 24, 9 + rand() * 13, (rand() - 0.5) * 12 + 3),
+      spin: V(rand() * 9 - 4.5, rand() * 9 - 4.5, rand() * 9 - 4.5),
+      lag: rand() * 0.16,
+      press: 0,
+    };
+  });
+  const paper = new T.Color("#fffaf0"),
+    hot = new T.Color(BLUE),
+    ink = new T.Color(INK),
+    dim = new T.Color(1, 1, 1);
+  const ray = new T.Raycaster(),
+    hit = V(0, 0, 0),
+    plane = new T.Plane(V(0, 1, 0), -0.4),
+    mouse = new T.Vector2();
+  const ember = spark(1.9);
+  base.add(ember);
+  shadows(scene, key6, 12, -0.88);
+  const poke = V(0, 0, 99);
+  let tapped = 0;
+  return {
+    scene,
+    camera: lens,
+    shift: (f, s) => {
+      const k = ramp(s, -0.2, 0.08) * (1 - ramp(s, 0.9, 1.05));
+      return portrait(f) ? [0, 0.17 * k] : [0.2 * k, 0.02 * k];
+    },
+    update(s, f) {
+      const set = ramp(s, -0.5, 0.25),
+        d = mix(27, 21.5, set) * fit(f, 1.35),
+        a = mix(-0.9, 0.42, set) - ramp(s, 0.25, 0.95) * 0.62;
+      const tip = mix(0.5, 0.98, set);
+      lens.position.set(Math.sin(a) * Math.cos(tip) * d, Math.sin(tip) * d, Math.cos(a) * Math.cos(tip) * d);
+      lens.lookAt(0, mix(3.5, 0, set), 0);
+      lens.updateMatrixWorld();
+      lens.userData.focus = lens.position.length() - 1;
+      ray.setFromCamera(mouse.set(f.mx, f.my), lens);
+      const over = ray.ray.intersectPlane(plane, hit);
+      if (f.tap !== tapped) {
+        tapped = f.tap;
+        if (over) poke.copy(hit);
+      }
+      const since = f.time - tapped;
+      // One row of skills lifts at a time.
+      const turn = (s - 0.26) / 0.13,
+        active = turn >= 0 && turn < 5 ? Math.floor(turn) : -1;
+      let bx = 0, bz = 0, n = 0;
+      caps.forEach((c, i) => {
+        const fall = ramp(s, -0.75 + c.lag, 0.1 + c.lag),
+          burst = ramp(s, 0.95 + c.lag * 0.6, 1.75 + c.lag);
+        const loose = 1 - fall;
+        const touch = over ? Math.max(0, 1 - hit.distanceTo(c.home) / 1.5) : 0;
+        c.press += (touch - c.press) * 0.2;
+        const on = active === c.group;
+        c.cap.userData.lift = mix(c.cap.userData.lift ?? 0, on ? 1 : 0, 0.14);
+        const lift = c.cap.userData.lift;
+        c.cap.position
+          .copy(c.home)
+          .lerp(c.from, loose)
+          .addScaledVector(c.from, burst * 1.3);
+        c.cap.position.y += lift * 0.95 - c.press * 0.28 * fall + Math.sin(f.time * 2 + i) * 0.05 * lift;
+        // A click sends a wave across the board.
+        if (tapped && since < 2.4) {
+          const d = poke.distanceTo(c.home), wave = since * 7 - d;
+          if (wave > 0) c.cap.position.y += Math.sin(wave * 2.1) * Math.exp(-wave * 0.55 - d * 0.1) * 0.85 * fall;
+        }
+        const r = loose + burst * 1.4;
+        c.cap.rotation.set(c.spin.x * r, c.spin.y * r, c.spin.z * r);
+        (c.cap.material as T.MeshStandardMaterial).color.copy(paper).lerp(hot, lift);
+        c.ink.color.copy(ink).lerp(dim, lift);
+        if (on) { bx += c.home.x; bz += c.home.z; n++; }
+      });
+      plate.position.y = -0.55 - (1 - set) * 7 - ramp(s, 1, 1.7) * 6;
+      floor.visible = s > 0;
+      ember.visible = n > 0;
+      if (n) ember.position.lerp(hit.set(bx / n, 2.5, bz / n), 0.12);
+    },
+  };
+}
+
+export const legs = ["Sensor", "Backend", "Model", "Screen"];
+function track(): FilmSet {
+  const scene = new T.Scene(),
+    lens = camera(44);
+  scene.background = new T.Color("#ff8a3c");
+  scene.fog = new T.Fog("#f2642a", 24, 95);
+  scene.environment = room("dusk");
+  scene.environmentIntensity = 0.7;
+  const sun = new T.DirectionalLight("#ffc89a", 2.2);
+  sun.position.set(14, 7, -18);
+  const fill = new T.DirectionalLight("#5f86ff", 0.75);
+  fill.position.set(-8, 7, 12);
+  scene.add(sun, fill);
+  sun.target.position.set(0, 0, 0);
+  scene.add(sun.target);
+  const sky = new T.Mesh(
+    new T.PlaneGeometry(420, 130),
+    new T.ShaderMaterial({
+      depthWrite: false,
+      fog: false,
+      vertexShader: `varying vec2 vUv; void main(){ vUv=uv; gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.); }`,
+      fragmentShader: `varying vec2 vUv;
+void main(){ vec2 q=(vUv-vec2(.5,.5))*vec2(420.,130.); float h=clamp(q.y/48.,0.,1.);
+ vec3 c=mix(vec3(1.,.34,.06),vec3(.72,.12,.13),smoothstep(0.,.35,h)); c=mix(c,vec3(.05,.045,.3),smoothstep(.25,1.,h));
+ float d=length(q-vec2(0.,7.5)); c+=vec3(1.,.5,.12)*exp(-d*.075)*.85; c=mix(c,vec3(2.1,1.35,.6),1.-smoothstep(8.7,9.,d));
+ gl_FragColor=vec4(c,1.); }`,
+    }),
+  );
+  sky.position.set(0, 0, -90);
+  sky.renderOrder = -1;
+  scene.add(sky);
+  const ground = new T.Mesh(
+    new T.PlaneGeometry(400, 200),
+    new T.MeshStandardMaterial({ color: "#1b2f9c", roughness: 0.85 }),
+  );
+  ground.rotation.x = -Math.PI / 2;
+  ground.position.y = -0.02;
+  scene.add(ground);
+  const LEG = 17;
+  const lane = new T.Mesh(new T.PlaneGeometry(220, 8.8), surface(new T.MeshStandardMaterial({ color: "#0f45ee", roughness: 1 }), "rubber", 0.9, 1));
+  tileUp(lane.geometry, 110, 4.4);
+  lane.rotation.x = -Math.PI / 2;
+  lane.position.set(LEG * 2, 0, 0);
+  scene.add(lane);
+  const white = new T.MeshBasicMaterial({ color: "#f4f7ff" });
+  for (let i = 0; i < 9; i++) {
+    const l = new T.Mesh(new T.PlaneGeometry(220, 0.055), white);
+    l.rotation.x = -Math.PI / 2;
+    l.position.set(LEG * 2, 0.012, -4.4 + i * 1.1);
+    scene.add(l);
+  }
+  for (let i = 1; i < 5; i++) {
+    const mark = new T.Mesh(new T.PlaneGeometry(0.14, 8.8), i === 4 ? white : new T.MeshBasicMaterial({ color: ORANGE }));
+    mark.rotation.x = -Math.PI / 2;
+    mark.position.set(i * LEG, 0.014, 0);
+    scene.add(mark);
+  }
+  // Names painted on the track, one per leg.
+  legs.forEach((name, i) => {
+    const text = label(name.toUpperCase(), 9, "#ffffff", 190);
+    text.rotation.x = -Math.PI / 2;
+    text.position.set((i + 0.5) * LEG, 0.02, 2.9);
+    (text.material as T.MeshBasicMaterial).opacity = 0.92;
+    scene.add(text);
+  });
+  const flashMap = radial("#ffffff");
+  // A stand full of people: sixteen figures rendered from the same bodies as the runners, standing as cut-outs.
+  const folk = tile("crowd");
+  folk.colorSpace = T.SRGBColorSpace;
+  folk.needsUpdate = true;
+  const m = new T.Matrix4(),
+    people = new T.BufferGeometry(),
+    spots: number[] = [], uvs: number[] = [], shades: number[] = [], faces: number[] = [];
+  for (let row = 4; row >= 0; row--)
+    for (let i = 0; i < 112; i++) {
+      if (rand() < 0.07) continue;
+      const who = Math.floor(rand() * 16),
+        x = -30 + i * 1.12 + rand() * 0.5,
+        y = 0.45 + row * 0.95,
+        z = -12.7 - row * 1.5,
+        high = (1.06 + rand() * 0.14) * 2.42,
+        half = high * 0.2,
+        flip = rand() < 0.5 ? 1 : 0,
+        u = (who % 8) / 8,
+        v = who < 8 ? 0.5 : 0,
+        lit = 0.34 + rand() * 0.3,
+        at = spots.length / 3;
+      for (const [sx, sy] of [[0, 0], [1, 0], [1, 1], [0, 1]]) {
+        spots.push(x + (sx * 2 - 1) * half, y + sy * high, z);
+        uvs.push(u + (flip ? 1 - sx : sx) / 8, v + sy / 2);
+        shades.push(lit * 1.05, lit * 0.9, lit);
+      }
+      faces.push(at, at + 1, at + 2, at, at + 2, at + 3);
+    }
+  people.setAttribute("position", new T.Float32BufferAttribute(spots, 3));
+  people.setAttribute("uv", new T.Float32BufferAttribute(uvs, 2));
+  people.setAttribute("color", new T.Float32BufferAttribute(shades, 3));
+  people.setIndex(faces);
+  const crowd = new T.Mesh(people, new T.MeshBasicMaterial({ map: folk, alphaTest: 0.5, vertexColors: true }));
+  scene.add(crowd);
+  for (let i = 0; i < 5; i++) box(scene, [130, 0.9, 1.5], [LEG * 2, i * 0.95, -13 - i * 1.5], 0.05, gloss("#101f6b", 0.8));
+  for (let i = 0; i < 5; i++) {
+    const x = -14 + i * 24;
+    box(scene, [0.28, 15, 0.28], [x, 7.5, -22], 0.1, gloss("#141d4d"));
+    for (let j = 0; j < 6; j++) box(scene, [0.8, 0.7, 0.2], [x + ((j % 3) - 1), 14 + Math.floor(j / 3) * 0.9, -21.8], 0.08, glow(2.6, 2.1, 1.5));
+  }
+  // Phones and cameras going off in the stand.
+  const flashes = Array.from({ length: 14 }, (_, i) => {
+    const s = new T.Sprite(new T.SpriteMaterial({ map: flashMap, color: new T.Color(3, 3, 3.4), transparent: true, depthWrite: false }));
+    s.position.set(-20 + i * 7 + rand() * 5, 1.4 + Math.floor(rand() * 5) * 0.95, -12);
+    scene.add(s);
+    return s;
+  });
+  const team = ["#1252ff", "#f3ecdf", "#4b2bd6", "#08154d"].map((c, i) => {
+    const r = makeRunner(c, [ORANGE, "#f2f4f7", "#f2f4f7", ORANGE][i], ["#a5694a", "#7d4c35", "#b87a58", "#8f5a40"][i]),
+      shadow = shade(1.9, 0.6);
+    shadow.position.y = 0.03;
+    r.group.add(shadow);
+    r.group.position.z = i % 2 ? -0.28 : 0.28;
+    scene.add(r.group);
+    return r;
+  });
+  const baton = new T.Group();
+  const stick = new T.Mesh(new T.CapsuleGeometry(0.055, 0.42, 6, 16), new T.MeshBasicMaterial({ color: SPARK }));
+  stick.rotation.z = Math.PI / 2;
+  const halo = spark(1.25);
+  halo.children[1].visible = false;
+  baton.add(stick, halo);
+  scene.add(baton);
+  const streaks = new T.InstancedMesh(new T.BoxGeometry(1, 0.014, 0.014), new T.MeshBasicMaterial({ color: new T.Color(1.6, 1, 0.6), transparent: true, opacity: 0.55 }), 46);
+  const seeds = Array.from({ length: 46 }, () => [rand(), rand() * 3.4 + 0.2, rand() * 7 - 4, rand() * 3 + 1]);
+  streaks.frustumCulled = false;
+  scene.add(streaks);
+  for (let i = 0; i < 5; i++) scene.add(beam(V(-14 + i * 24, 14.4, -21), V(-10 + i * 24, 0, 1), 0.7, 6, "#ffd9a8", 0.2));
+  const embers = bokeh(90, [34, 7, 9], "#ffb070", 0.2);
+  scene.add(embers);
+  const tape = box(scene, [0.05, 0.16, 8.8], [LEG * 4, 1.25, 0], 0.02, white);
+  const medal = makeMedal();
+  scene.add(medal);
+  const glint = new T.PointLight("#ffffff", 0, 12, 1.2);
+  scene.add(glint);
+  fuse(scene, false, [tape]);
+  shadows(scene, sun, 11);
+  const a = V(0, 0, 0),
+    b = V(0, 0, 0);
+  return {
+    scene,
+    camera: lens,
+    shift: (f, s) => {
+      const won = ramp(s, 0.74, 0.84);
+      return portrait(f) ? [0, 0.1] : [0.2 * won, -0.04 * (1 - won)];
+    },
+    update(s, f) {
+      // u counts legs: 0..4 over the race, easing through the line.
+      const u = s < 0 ? s * 0.35 : Math.min(4.35, (s / 0.72) * 4),
+        tall = portrait(f);
+      team.forEach((r, i) => {
+        const t = u - i;
+        // Each runner leaves early to meet the incoming baton at speed.
+        const lead = i ? ramp(t, -0.22, 0.02) * 0.9 - 0.9 : 0;
+        const x = (i + clamp(t, i ? 0 : -1, 1)) * LEG + lead + ramp(t, 1, 1.5) * 2.4 + (t > 0 ? 0.5 * clamp(t * 5, 0, 1) : 0);
+        const effort = i === 0 && t < 0 ? 1 : ramp(t, -0.25, -0.02) * (1 - ramp(t, 1.02, 1.5));
+        const reach = i ? ramp(t, -0.25, -0.1) * (1 - ramp(t, 0.0, 0.07)) : 0;
+        r.group.position.x = x;
+        r.pose(x * 1.75, effort, reach);
+        r.group.updateMatrixWorld(true);
+      });
+      const i = clamp(Math.floor(u + 0.03), 0, 3);
+      team[i].hand.getWorldPosition(a);
+      if (i && u - i < 0.03) {
+        team[i - 1].hand.getWorldPosition(b);
+        a.lerpVectors(b, a, ramp(u - i, -0.03, 0.03));
+      }
+      baton.position.copy(a);
+      const won = ramp(s, 0.72, 0.84),
+        cx = Math.min(u, 4.1) * LEG;
+      const swing = Math.sin(Math.max(0, u) * 1.5) * 0.5,
+        d = (tall ? 9.5 : 7.2) - won * 1.2;
+      lens.position.set(cx + 1.2 + swing * 3.4 + f.mx * 0.4, 1.35 + swing * 0.5 + f.my * 0.25 + ramp(s, -1, 0) * 0.3 + ramp(s, 1, 2) * 5, d + ramp(s, -1, 0) * -0.6 + 0.6);
+      lens.lookAt(cx + 0.9, mix(1.45, 1.9, won), 0);
+      lens.userData.focus = mix(d + 0.4, 4.75, won);
+      sky.position.x = lens.position.x + (lens.position.x - cx) * 0.6 + 6;
+      // The low sun travels with the runners and throws their shadows at the lens.
+      sun.position.set(cx + 9, 6.5, -15);
+      sun.target.position.set(cx, 0, 0);
+      embers.position.set(cx - ((u * 5) % 3), 3, 2);
+      flashes.forEach((o, i) => {
+        const k = Math.max(0, Math.sin(f.time * (1.1 + (i % 5) * 0.23) + i * 9.1) - 0.93) * 14;
+        o.visible = k > 0;
+        o.scale.setScalar(k * 1.5);
+      });
+      streaks.visible = s < 0.8;
+      seeds.forEach(([x, y, z, l], k) => {
+        m.makeScale(l, 1, 1).setPosition(cx + ((((x * 30 - u * 34) % 30) + 30) % 30) - 15, y, z);
+        streaks.setMatrixAt(k, m);
+      });
+      streaks.instanceMatrix.needsUpdate = true;
+      tape.visible = u < 4;
+      medal.visible = won > 0.01;
+      medal.position.set(cx + (tall ? 1.3 : 0.9), mix(7, 1.95, won) + ramp(s, 1, 1.8) * 1.5, d - 4.2);
+      medal.scale.setScalar(tall ? 0.5 : 0.8);
+      medal.rotation.y = (1 - won) * 9 + Math.sin(f.time * 0.8) * 0.35 + f.mx * 0.4;
+      glint.position.set(cx - 1.5, 3.4, d - 1.5);
+      glint.intensity = won * 1.6;
+      team.forEach((r, k) => (r.group.visible = k === 3 ? won < 0.9 : true));
+    },
+  };
+}
+
+/** Lights the studio and waits for the typeface that gets painted onto things. */
+export async function prepare(renderer: T.WebGLRenderer) {
+  studio = renderer;
+  rooms = {};
+  pmrem = null;
+  // Everything starts downloading now; only what the opening shows is waited for.
+  const rest = [need(...SURFACES), fetchProps(...OBJECTS)];
+  rest.forEach((r) => r.catch(() => {}));
+  await Promise.all([
+    need("brushed", "floor_n", "smudge", "room-night"),
+    ...["75%", "87.5%"].map((width) => document.fonts.load(`900 ${width === "75%" ? "condensed" : "semi-condensed"} 80px "Mona Sans"`)),
+  ]);
+}
+const SURFACES = ["brushed", "floor_n", "smudge", "room-night", "plastic", "walnut", "walnut_n", "peel", "leather", "room-day", "weave", "drops", "knurl", "room-dusk", "track_n", "crowd"];
+const OBJECTS = ["books", "board", "apple", "pomegranate", "lime", "avocado", "kiwi", "lychee", "runner", "eye"];
+const DESK = ["lamp", "plant"];
+let finale: FilmSet, dressDesk: () => void;
+/** One builder per world, so the opening keeps moving between them. Each returns its acts. */
+export const worlds: (() => Promise<[number, FilmSet][]>)[] = [
+  async () => { await need(...SURFACES); const [open, close, dress] = laptop(); finale = close; dressDesk = dress; return [[0, open], [8, close]]; },
+  ...[buddy, ribbon, fridge, corridor, volt, keycaps, track].map((make, i) => async (): Promise<[number, FilmSet][]> => {
+    if (make !== buddy && make !== volt && make !== keycaps) await fetchProps(...OBJECTS);
+    return [[i + 1, make()]];
+  }),
+  async () => { await fetchProps(...DESK); dressDesk(); return [[8, finale]]; },
+];
