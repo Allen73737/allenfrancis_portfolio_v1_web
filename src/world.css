@@ -184,10 +184,6 @@ a {
   height: 100%;
   max-height: 100%;
 }
-.win-welcome:not(.max) {
-  height: min(68svh, 45vw, 760px);
-  min-height: min(390px, 100%);
-}
 .win-contact:not(.max),
 .win-help:not(.max),
 .win-settings:not(.max) {
@@ -518,9 +514,6 @@ a {
     width: 78vw;
     height: 74svh;
   }
-  .win-welcome:not(.max) {
-    height: 51vw;
-  }
   .workspace {
     right: 6vw;
   }
@@ -542,8 +535,7 @@ a {
     right: 0;
   }
   .window,
-  .window:not(.max),
-  .win-welcome:not(.max) {
+  .window:not(.max) {
     width: min(94vw, 680px);
     height: min(100% - 14px, 78dvh);
     max-height: calc(100% - 14px);
@@ -640,20 +632,4 @@ a {
 }
 .window {
   container-type: size;
-}
-.win-welcome:not(.max) {
-  width: min(74vw, 119svh, 1320px);
-  height: min(71svh, 46vw, 800px);
-}
-@media (max-width: 960px) {
-  .win-welcome:not(.max) {
-    width: 77vw;
-    height: 53vw;
-  }
-}
-@media (max-width: 760px), (max-aspect-ratio: 4/5) {
-  .win-welcome:not(.max) {
-    width: min(94vw, 680px);
-    height: min(calc(100% - 14px), 78dvh);
-  }
 }
