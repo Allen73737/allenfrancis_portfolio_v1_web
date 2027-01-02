@@ -257,7 +257,6 @@ void main(){ float age=head-v; if(age<0.) discard; float h=exp(-age*9.);
       gaze.copy(look).lerp(door, ramp(go, 0, 0.5));
       gaze.z = mix(0, -6, leave);
       lens.lookAt(gaze);
-      lens.userData.focus = Math.max(0.5, lens.position.distanceTo(working ? spot : door));
     },
     dispose() {
       scene.traverse((o) => {

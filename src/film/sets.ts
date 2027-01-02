@@ -47,6 +47,8 @@ const V = (x: number, y: number, z: number) => new T.Vector3(x, y, z);
 export const camera = (fov = 42) => new T.PerspectiveCamera(fov, 1, 0.05, 260);
 /** Photoscanned surfaces and objects from Poly Haven (CC0), fetched once and decoded off the main thread. */
 const FILES = `${import.meta.env.BASE_URL}film/`;
+/** The sharp part of a photographed place. */
+const BIG = /^at-[a-z]+$/;
 const tiles = new Map<string, T.Texture>(),
   fetched = new Map<string, Promise<unknown>>();
 function tile(name: string) {
@@ -70,8 +72,24 @@ export const need = (...names: string[]) =>
       once(name, async () => {
         const file = await fetch(`${FILES}${name}.webp`);
         if (!file.ok) throw new Error(`${name} is missing`);
-        const t = tile(name);
-        t.image = await createImageBitmap(await file.blob(), { imageOrientation: "flipY", colorSpaceConversion: "none" });
+        const t = tile(name),
+          big = BIG.test(name);
+        // A phone screen cannot show the whole picture's detail, so it keeps a quarter of it in memory.
+        const fit: ImageBitmapOptions = big && matchMedia("(pointer: coarse)").matches ? { resizeWidth: 1536, resizeHeight: 768, resizeQuality: "high" } : {};
+        t.image = await createImageBitmap(await file.blob(), { imageOrientation: "flipY", colorSpaceConversion: "none", ...fit });
+        if (name.startsWith("at-") && !name.endsWith("-glow")) {
+          t.colorSpace = T.SRGBColorSpace;
+          t.generateMipmaps = false;
+          t.minFilter = T.LinearFilter;
+          t.anisotropy = 1;
+        }
+        // Once it is on the graphics card, the large copy in main memory goes. The next showing reads it from the browser's cache.
+        if (big)
+          t.onUpdate = () => {
+            (t.image as ImageBitmap).close();
+            tiles.delete(name);
+            fetched.delete(name);
+          };
         t.needsUpdate = true;
       }),
     ),
@@ -109,8 +127,8 @@ function settle(model: T.Object3D, size: number) {
 }
 const smudges = () => tile("smudge");
 /** Surface detail that separates a material from a colour. */
-type Grain = "plastic" | "peel" | "brushed" | "weave" | "rubber" | "knurl" | "drops" | "leather" | "floor" | "walnut";
-const sources: Partial<Record<Grain, string>> = { rubber: "track_n", floor: "floor_n", walnut: "walnut_n" };
+type Grain = "plastic" | "peel" | "brushed" | "weave" | "rubber" | "knurl" | "drops" | "leather" | "floor";
+const sources: Partial<Record<Grain, string>> = { rubber: "track_n", floor: "floor_n" };
 const grains = new Map<string, T.Texture>();
 function grain(kind: Grain, repeat: number) {
   const key = kind + repeat;
@@ -150,6 +168,17 @@ export function surface<M extends T.MeshStandardMaterial>(material: M, kind: Gra
   material.roughnessMap ??= smudges();
   return material;
 }
+/** A worn tabletop, photographed. */
+function timber(across: number, deep: number) {
+  const [map, normalMap] = ["walnut", "walnut_n"].map((name) => {
+    const t = tile(name).clone();
+    t.repeat.set(across, deep);
+    t.needsUpdate = true;
+    return t;
+  });
+  map.colorSpace = T.SRGBColorSpace;
+  return new T.MeshStandardMaterial({ map, normalMap, normalScale: new T.Vector2(1.4, 1.4), roughness: 0.72, roughnessMap: smudges() });
+}
 const gloss = (color: T.ColorRepresentation, roughness = 0.28, metalness = 0.02) =>
   surface(
     roughness < 0.36 && metalness < 0.5
@@ -164,7 +193,8 @@ const portrait = (f: Frame) => f.aspect < 0.95;
 const fit = (f: Frame, base = 1.45) => Math.max(1, base / f.aspect);
 
 /** A lighting rig rendered to an HDR environment, so gloss and metal reflect real softboxes. */
-function rig(renderer: T.WebGLRenderer, real: Room, power: number, room: string, panels: [number, number, number, number, number, string, number][]) {
+type Panel = [number, number, number, number, number, string, number];
+function rig(renderer: T.WebGLRenderer, real: string, power: number, room: string, panels: Panel[], turn = 0) {
   const set = new T.Scene();
   pmrem ??= new T.PMREMGenerator(renderer);
   // A photographed studio (or sky) surrounds the softboxes, so reflections have something true in them.
@@ -172,10 +202,10 @@ function rig(renderer: T.WebGLRenderer, real: Room, power: number, room: string,
     new T.SphereGeometry(60, 48, 24),
     new T.ShaderMaterial({
       side: T.BackSide, depthWrite: false,
-      uniforms: { map: { value: tile("room-" + real) }, tint: { value: new T.Color(room).multiplyScalar(power) } },
+      uniforms: { map: { value: tile(real) }, turn: { value: turn }, tint: { value: new T.Color(room).multiplyScalar(power) } },
       vertexShader: `varying vec3 way; void main(){ way=position; gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.); }`,
-      fragmentShader: `varying vec3 way; uniform sampler2D map; uniform vec3 tint; void main(){ vec3 d=normalize(way);
- vec3 c=textureLod(map,vec2(atan(d.z,d.x)/6.28318+.5,asin(d.y)/3.14159+.5),0.).rgb; gl_FragColor=vec4(pow(c,vec3(4.))*48.*tint,1.); }`,
+      fragmentShader: `varying vec3 way; uniform sampler2D map; uniform vec3 tint; uniform float turn; void main(){ vec3 d=normalize(way);
+ vec3 c=textureLod(map,vec2(atan(d.z,d.x)/6.28318+.5+turn,asin(d.y)/3.14159+.5),0.).rgb; gl_FragColor=vec4(pow(c,vec3(4.))*48.*tint,1.); }`,
     }),
   );
   set.add(around);
@@ -193,15 +223,15 @@ function rig(renderer: T.WebGLRenderer, real: Room, power: number, room: string,
   return texture;
 }
 /** Three lit rooms to reflect, each rendered the first time a world asks for it. */
-type Room = "day" | "night" | "dusk";
+type Room = "day" | "night";
 /** One generator for all three rooms: making a new one recompiles its shaders. */
 let pmrem: T.PMREMGenerator | null = null;
 let rooms: Partial<Record<Room, T.Texture>> = {},
   studio: T.WebGLRenderer;
 export function room(name: Room) {
-  return (rooms[name] ??= rig(studio, name, ...plans[name]));
+  return (rooms[name] ??= rig(studio, "room-" + name, ...plans[name]));
 }
-const plans: Record<Room, [number, string, [number, number, number, number, number, string, number][]]> = {
+const plans: Record<Room, [number, string, Panel[]]> = {
   day: [0.9, "#b8c0d4", [
     [-5, 7, 4, 7, 4, "#fff4e4", 7], [7, 3, 3, 2, 7, "#dce8ff", 5], [0, 2, -8, 12, 3, "#ffffff", 2.4],
     [0, -6, 0, 14, 14, "#cfc4b0", 0.8], [-8, 1, -2, 1, 6, "#8fb0ff", 4],
@@ -210,11 +240,52 @@ const plans: Record<Room, [number, string, [number, number, number, number, numb
     [-6, 5, 4, 8, 1.1, "#cfe0ff", 9], [7, 2, 2, 0.8, 8, "#5a7dff", 11], [0, 8, -3, 9, 2, "#ffffff", 4],
     [3, 1, -8, 10, 0.5, "#8c7bff", 9], [-7, -1, -4, 0.6, 5, "#ff7a2a", 5], [0, 4, 9, 9, 3, "#b9c8ff", 1.6],
   ]],
-  dusk: [0.5, "#c98a8a", [
-    [3, 1.5, -9, 16, 2.4, "#ff8a3c", 9], [-7, 5, 5, 5, 5, "#7f9cff", 3], [0, 9, 0, 12, 12, "#4a3a9a", 1.4],
-    [0, -6, 0, 14, 14, "#1b2f9c", 0.7], [0, 2, 9, 12, 7, "#c9d4ff", 2.2],
-  ]],
 };
+/**
+ * Photographed places from Poly Haven (CC0). Each has a sharp picture of the part the camera looks at, a small one of
+ * everything around it, and the light measured on the spot. `middle` is what stands straight ahead; x and y are the corner of the sharp part.
+ */
+const places = {
+  den: { middle: 0.57, x: 0.3824, y: 0.3291 },
+  loft: { middle: 0.3, x: 0.1124, y: 0.3569 },
+  hill: { middle: 0.62, x: 0.4325, y: 0.29 },
+  kitchen: { middle: 0.57, x: 0.3824, y: 0.3569 },
+  city: { middle: 0.55, x: 0.3624, y: 0.2678 },
+  plant: { middle: 0.5, x: 0.3125, y: 0.3125 },
+  studio: { middle: 0.6, x: 0.4125, y: 0.4347 },
+  stadium: { middle: 0.72, x: 0.5325, y: 0.2792 },
+};
+type Place = keyof typeof places;
+const arrive = (name: Place) => need(`at-${name}`, `at-${name}-all`, `at-${name}-glow`);
+/** Puts a set in a real place: the photograph around it, and that place's own light on everything in it. */
+function visit(scene: T.Scene, name: Place, { light = 1, dim = 1, tint = "#ffffff", panels = [] as Panel[] } = {}) {
+  const { middle, x, y } = places[name];
+  scene.background = new T.Color("#000000");
+  scene.environment = rig(studio, `at-${name}-glow`, 1, "#ffffff", panels, middle - 0.25);
+  scene.environmentIntensity = light;
+  const air = new T.ShaderMaterial({
+    side: T.BackSide,
+    depthWrite: false,
+    uniforms: {
+      sharp: { value: tile(`at-${name}`) },
+      all: { value: tile(`at-${name}-all`) },
+      corner: { value: new T.Vector2(x, 1 - y - 0.375) },
+      middle: { value: middle },
+      tint: { value: new T.Color(tint).multiplyScalar(dim) },
+    },
+    vertexShader: `varying vec3 way; void main(){ way=position; gl_Position=(projectionMatrix*vec4(mat3(viewMatrix)*position,1.)).xyww; }`,
+    fragmentShader: `varying vec3 way; uniform sampler2D sharp,all; uniform vec2 corner; uniform float middle; uniform vec3 tint;
+void main(){ vec3 d=normalize(way); vec2 p=vec2(fract(atan(d.x,-d.z)/6.2831853+middle),asin(clamp(d.y,-1.,1.))/3.1415927+.5);
+ vec2 q=vec2(fract(p.x-corner.x),p.y-corner.y)/.375, e=min(q,1.-q); float k=smoothstep(0.,.05,min(e.x,e.y));
+ vec3 c=k<1.?textureLod(all,p,0.).rgb:vec3(0.); if(k>0.) c=mix(c,textureLod(sharp,clamp(q,.001,.999),0.).rgb,k);
+ gl_FragColor=vec4(c*tint,1.); }`,
+  });
+  const around = new T.Mesh(new T.SphereGeometry(1, 32, 16), air);
+  around.renderOrder = -10;
+  around.frustumCulled = false;
+  scene.add(around);
+  return around;
+}
 export function radial(color: string) {
   const { ctx, texture } = canvas(128, 128);
   const g = ctx.createRadialGradient(64, 64, 0, 64, 64, 64);
@@ -229,7 +300,7 @@ function shade(size: number, opacity = 0.35) {
   const mesh = new T.Mesh(
     new T.PlaneGeometry(size, size),
     new T.MeshBasicMaterial({
-      map: radial("#0a1640"),
+      map: radial("#0a0705"),
       transparent: true,
       opacity,
       depthWrite: false,
@@ -287,7 +358,7 @@ function shadows(scene: T.Scene, key: T.DirectionalLight, reach: number, floor?:
     o.castShadow = !o.material.transparent;
   });
   if (floor === undefined) return;
-  const ground = new T.Mesh(new T.PlaneGeometry(90, 90), new T.ShadowMaterial({ color: "#101c50", opacity: 0.3 }));
+  const ground = new T.Mesh(new T.PlaneGeometry(90, 90), new T.ShadowMaterial({ color: "#0a0705", opacity: 0.5 }));
   ground.rotation.x = -Math.PI / 2;
   ground.position.y = floor;
   ground.receiveShadow = true;
@@ -322,22 +393,6 @@ void main(){ float rim=pow(abs(dot(normalize(n),normalize(e))),2.2); gl_FragColo
   mesh.position.copy(from).lerp(to, 0.5);
   mesh.quaternion.setFromUnitVectors(V(0, 1, 0), from.clone().sub(to).normalize());
   return mesh;
-}
-/** Out-of-focus motes close to the lens. */
-function bokeh(count: number, spread: [number, number, number], color: string, opacity = 0.16) {
-  const { ctx, texture } = canvas(64, 64);
-  const g = ctx.createRadialGradient(32, 32, 0, 32, 32, 31);
-  g.addColorStop(0, "#ffffff90");
-  g.addColorStop(0.8, "#ffffffc0");
-  g.addColorStop(1, "#ffffff00");
-  ctx.fillStyle = g;
-  ctx.fillRect(0, 0, 64, 64);
-  const motes = dust(count, spread, color, 0.34);
-  motes.material.map?.dispose();
-  motes.material.map = texture;
-  motes.material.opacity = opacity;
-  motes.material.blending = T.AdditiveBlending;
-  return motes;
 }
 function label(text: string, width: number, color: string, size = 150, px = 1024, high = 256) {
   const { ctx, texture } = canvas(px, high);
@@ -614,6 +669,8 @@ function makeMedal() {
   ctx.fillText("CBSE", 0, -172);
   texture.anisotropy = 8;
   const face = new T.MeshStandardMaterial({ color: "#a9b2c2", map: texture, normalMap: relief(ctx.canvas, 4), roughnessMap: smudges(), roughness: 0.34, metalness: 0.95 });
+  // Warm places would turn the silver to gold. Neutral reflections keep it silver.
+  for (const metal of [silver, face]) Object.assign(metal, { envMap: room("day"), envMapIntensity: 0.8 });
   const disc = new T.Mesh(new T.CylinderGeometry(1, 1, 0.13, 72), silver);
   disc.rotation.x = Math.PI / 2;
   const rim = new T.Mesh(new T.TorusGeometry(0.985, 0.06, 14, 90), silver);
@@ -775,13 +832,13 @@ function makeCap(text: string, color: string, ink: string) {
 function laptop(): [FilmSet, FilmSet, () => void] {
   const scene = new T.Scene(),
     lens = camera();
-  scene.background = new T.Color("#02040b");
   const model = build(scene);
+  const desk = scene.children.at(-1) as T.Mesh<T.PlaneGeometry, T.Material>;
   // The model was lit for a bare canvas; with bloom its highlights need less.
   const lamps = scene.children.filter((o) => o instanceof T.Light);
   scene.environment?.dispose();
-  scene.environment = room("night");
-  scene.environmentIntensity = 1.25;
+  // A living room late at night: the fire is still going, and somebody left a light on.
+  const den = visit(scene, "den", { light: 1.5, dim: 0.62, panels: [[-6, 5, 4, 7, 1, "#a9c4ff", 5], [0, 9, 2, 8, 3, "#9db8ff", 2]] });
   scene.traverse((o) => {
     // Bead-blasted aluminium rather than flat grey.
     if (o instanceof T.Mesh && o.material instanceof T.MeshStandardMaterial && o.material.color.getHexString() === "8292aa" && !o.material.normalMap) {
@@ -791,20 +848,15 @@ function laptop(): [FilmSet, FilmSet, () => void] {
   });
   const levels = lamps.map((l, i) => l.intensity * (i ? 0.13 : 0.62));
   // A real walnut desk, lit by the machine standing on it.
-  const wood = tile("walnut").clone();
-  wood.repeat.setScalar(4);
-  wood.colorSpace = T.SRGBColorSpace;
-  wood.needsUpdate = true;
-  const desk = scene.children.at(-1) as T.Mesh<T.PlaneGeometry, T.Material>;
   desk.material.dispose();
-  const top = surface(new T.MeshStandardMaterial({ map: wood, roughness: 0.6, color: "#d8b294" }), "walnut", 1, 4);
-  desk.material = top;
+  const top = (desk.material = timber(2, 2.3));
   // The desk never hides the name standing behind the laptop.
   top.depthWrite = false;
   desk.renderOrder = -2;
   desk.geometry.dispose();
-  desk.geometry = new T.PlaneGeometry(110, 110);
-  const haze = (scene.fog = new T.Fog("#02040b", 9, 27));
+  // It runs on past the camera: a phone held upright sees far below the laptop.
+  desk.geometry = new T.PlaneGeometry(27, 30);
+  desk.position.z = 10.7;
   // The name stands on the desk behind the machine, lit by its screen.
   const names: T.Mesh<T.PlaneGeometry, T.MeshBasicMaterial>[] = [];
   const nameFor = (tall: number) => {
@@ -869,7 +921,7 @@ function laptop(): [FilmSet, FilmSet, () => void] {
   const [front, , lamp] = lamps as [T.DirectionalLight, T.DirectionalLight, T.PointLight];
   const cool = front.color.clone(), blue = lamp.color.clone(), from = front.position.clone(), low = lamp.position.clone();
   const ray = beam(V(0, 2, 0.1), V(0, 1.2, 9), 2.2, 5.5, "#3f7dff", 0.1);
-  const air = bokeh(70, [16, 8, 12], "#7fa8ff", 0.13);
+  const air = dust(140, [16, 8, 12], "#ffd9a8", 0.03);
   air.position.set(0, 3, 4);
   scene.add(ray, air);
   shadows(scene, front, 9);
@@ -902,11 +954,7 @@ function laptop(): [FilmSet, FilmSet, () => void] {
     lens.position.x += f.mx * 0.35 * (1 - ramp(t, 0.64, 1));
     lens.position.y += f.my * 0.18 * (1 - ramp(t, 0.64, 1));
     lens.updateMatrixWorld();
-    // A phone films the desk from further back; the haze steps back with it.
-    const back = end ? Math.max(0, lens.position.length() - 13) : 0;
-    haze.near = 9 + back;
-    haze.far = 27 + back;
-    lens.userData.focus = end ? lens.position.length() : mix(13, 9, ramp(t, 0.55, 0.7));
+    (den.material.uniforms.tint.value as T.Color).setRGB(1, end ? 0.97 : 0.94, end ? 0.9 : 0.86).multiplyScalar(end ? 1 : 0.8);
     // Only the layout on screen is painted; the other waits until the phone is turned.
     if (!end) names[+portrait(f)] ??= nameFor(+portrait(f));
     names.forEach((mesh, tall) => {
@@ -954,32 +1002,15 @@ function laptop(): [FilmSet, FilmSet, () => void] {
 function buddy(): FilmSet {
   const scene = new T.Scene(),
     lens = camera(36);
-  scene.background = new T.Color("#ece6da");
-  scene.environment = room("day");
-  scene.environmentIntensity = 0.3;
-  const key = lights(scene, 1.75, "#4d7dff");
+  visit(scene, "loft", { light: 0.85 });
+  const key = lights(scene, 2.4, "#cfe0ff");
+  key.color.set("#ffe2bd");
+  key.position.set(7, 8, 6);
   const pal = makeBuddy();
   scene.add(pal.group);
-  const floor = shade(8, 0.5);
+  const floor = shade(5.4, 0.55);
   floor.position.y = 0.02;
   scene.add(floor);
-  const star = new T.Shape();
-  for (let i = 0; i < 8; i++) {
-    const r = i % 2 ? 0.13 : 0.45,
-      a = (i / 8) * TAU;
-    star[i ? "lineTo" : "moveTo"](Math.cos(a) * r, Math.sin(a) * r);
-  }
-  const starGeometry = new T.ExtrudeGeometry(star, { depth: 0.08, bevelSize: 0.04, bevelThickness: 0.05 });
-  const stars = Array.from({ length: 16 }, (_, i) => {
-    const mesh = new T.Mesh(starGeometry, gloss(i % 5 === 0 ? ORANGE : BLUE, 0.2));
-    const a = i * 2.4;
-    mesh.position.set(Math.cos(a) * (2.9 + rand() * 3), 0.9 + rand() * 4, Math.sin(a) * 2.4 - 1.6);
-    // Keep the sky over the copy clear.
-    if (mesh.position.x < -1) mesh.position.y = Math.max(mesh.position.y, 3.9);
-    mesh.userData = { y: mesh.position.y, k: 0.4 + rand() * 0.8 };
-    scene.add(mesh);
-    return mesh;
-  });
   // The spark circles him twice, then goes in through the screen.
   const loop = signal(
     [
@@ -992,7 +1023,7 @@ function buddy(): FilmSet {
     0.03, 0.28, 1.1,
   );
   scene.add(loop.group);
-  shadows(scene, key, 7, 0.01);
+  shadows(scene, key, 9, 0.03);
   return {
     scene,
     camera: lens,
@@ -1011,15 +1042,9 @@ function buddy(): FilmSet {
         mix(Math.cos(turn) * far, 1.12, dive),
       );
       lens.lookAt(0, mix(1.75, 2.1, dive), mix(0, 0.9, dive));
-      lens.userData.focus = Math.max(0.4, lens.position.length() - 1.6);
       pal.group.position.y = Math.sin(f.time * 1.4) * 0.05 * (1 - dive);
       const calm = 1 - dive;
       pal.look(f.mx * calm, f.my * calm, f.time);
-      stars.forEach((m, i) => {
-        m.position.y = m.userData.y + Math.sin(f.time * m.userData.k + i) * 0.16;
-        m.rotation.set(0, Math.sin(s * 6 + i) * 0.7, s * 5 * m.userData.k + i);
-        m.scale.setScalar(ramp(s, -0.55 + i * 0.03, -0.1 + i * 0.03) * (1 - ramp(s, 0.7, 0.95)));
-      });
       loop.set(ramp(s, -0.2, 0.02) * 0.1 + clamp(s, 0, 0.98) * 0.94);
     },
   };
@@ -1031,45 +1056,45 @@ export function stopAt(i: number, p: number, tall: boolean) {
   const gap = tall ? 1 : 0.6;
   return 0.95 + i * gap - p * (0.95 + (stops - 1) * gap + 0.12);
 }
+/** What was on the screen that summer. */
+function listing() {
+  const { ctx, texture } = canvas(1024, 768);
+  ctx.fillStyle = "#0b1020";
+  ctx.fillRect(0, 0, 1024, 768);
+  ctx.font = '600 33px ui-monospace, Consolas, monospace';
+  const ink: Record<string, string> = { k: "#ff9a5c", s: "#a5e075", f: "#7fb2ff", t: "#e8edfb" };
+  const code = [
+    "k:const |t:app = |f:express|t:()", "k:await |t:mongoose.|f:connect|t:(DB_URL)", "",
+    "t:app.|f:get|t:(|s:\"/api/projects\"|t:,", "t:  auth, |k:async |t:(req, res) => {", "k:    const |t:list = |k:await |t:Project",
+    "t:      .|f:find|t:({ owner: req.user.id })", "t:    res.|f:json|t:(list)", "t:})", "", "t:app.|f:listen|t:(|k:5000|t:)", "s:// Server running",
+  ];
+  code.forEach((row, i) => {
+    let x = 60;
+    for (const part of row.split("|").filter(Boolean)) {
+      ctx.fillStyle = ink[part[0]];
+      ctx.fillText(part.slice(2), x, 84 + i * 55);
+      x += ctx.measureText(part.slice(2)).width;
+    }
+  });
+  texture.anisotropy = 8;
+  return texture;
+}
 function ribbon(): FilmSet {
   const scene = new T.Scene(),
     lens = camera(40);
-  scene.background = new T.Color("#0532c4");
-  scene.environment = room("day");
-  scene.environmentIntensity = 0.42;
-  const key3 = lights(scene, 2.3, "#67b0ff");
-  const silk = new T.ShaderMaterial({
-    transparent: true,
-    depthWrite: false,
-    side: T.DoubleSide,
-    uniforms: { time: { value: 0 }, pan: { value: 0 } },
-    vertexShader: `varying vec2 vUv; varying float fold; uniform float time,pan; attribute float seed;
-void main(){ vUv=uv; vec3 p=position; float x=p.x*.17+pan+seed*1.7;
- float a=sin(x*1.3+time*.16+seed)*1.3+sin(x*.55-time*.1)*1.7;
- float twist=x*.8+uv.y*2.6+seed+time*.12;
- p.y=a+(uv.y-.5)*(2.4+1.7*sin(twist)); p.z+=cos(twist)*1.5; fold=sin(twist*1.0+uv.y*2.);
- gl_Position=projectionMatrix*modelViewMatrix*vec4(p,1.); }`,
-    fragmentShader: `varying vec2 vUv; varying float fold;
-void main(){ float fibre=.5+.5*sin(vUv.y*150.+fold*9.); float edge=pow(abs(vUv.y-.5)*2.,7.);
- vec3 c=mix(vec3(.01,.08,.72),vec3(.1,.42,.92),smoothstep(-.3,1.,fold));
- c+=vec3(.3,.5,.55)*edge*.7+fibre*.03;
- gl_FragColor=vec4(c,(.2+.36*smoothstep(-.6,1.,fold)+edge*.3)); }`,
-  });
-  for (let i = 0; i < 5; i++) {
-    const g = new T.PlaneGeometry(60, 1, 220, 26);
-    g.setAttribute("seed", new T.BufferAttribute(new Float32Array(g.attributes.position.count).fill(i * 1.37), 1));
-    const mesh = new T.Mesh(g, silk);
-    mesh.position.z = -7 - i * 2.2;
-    mesh.frustumCulled = false;
-    mesh.renderOrder = -i;
-    scene.add(mesh);
-  }
-  const specks = dust(260, [50, 18, 14], "#cfe6ff", 0.1);
-  scene.add(specks);
-
-  const cream = gloss(CREAM, 0.26),
-    blue = gloss("#0c43e8", 0.18),
-    felt = surface(new T.MeshStandardMaterial({ color: "#0b1530", roughness: 0.95 }), "weave", 1, 9),
+  // A long table on a hill at sunrise, and five things to remember each stop by.
+  visit(scene, "hill", { light: 1.1, panels: [[-5, 6, 6, 8, 5, "#b9cdf5", 1.6]] });
+  const key3 = lights(scene, 2.6, "#ffc27a");
+  key3.position.set(5, 5, 4);
+  key3.color.set("#ffd9a6");
+  const TOP = -1.25;
+  const table = new T.Mesh(
+    new RoundedBoxGeometry(90, 0.5, 9.6, 3, 0.07),
+    timber(7, 1),
+  );
+  table.position.set(0, TOP - 0.25, 2);
+  scene.add(table);
+  const felt = surface(new T.MeshStandardMaterial({ color: "#0b1530", roughness: 0.95 }), "weave", 1, 9),
     orange = gloss(ORANGE, 0.25);
   surface(felt, "weave", 1.2, 5);
   // Four scanned volumes, laid flat and a little untidy.
@@ -1111,42 +1136,44 @@ void main(){ float fibre=.5+.5*sin(vUv.y*150.+fold*9.); float edge=pow(abs(vUv.y
   af.rotation.x = -Math.PI / 2;
   af.position.y = lidHeight + 0.056;
   chip.add(af);
-  const windows = new T.Group();
-  for (let i = 0; i < 3; i++) {
-    const w = new T.Group();
-    box(w, [2.3, 1.55, 0.09], [0, 0, 0], 0.04, i === 2 ? cream : blue);
-    box(w, [2.3, 0.28, 0.11], [0, 0.66, 0], 0.05, i === 2 ? gloss("#fff") : cream);
-    ["#ff5f57", "#febc2e", "#28c840"].forEach((c, j) => {
-      const dot = new T.Mesh(new T.SphereGeometry(0.05, 14, 10), gloss(c));
-      dot.position.set(-1 + j * 0.15, 0.66, 0.06);
-      w.add(dot);
-    });
-    if (i === 2)
-      [1.5, 1.05, 1.3, 0.7].forEach((l, j) =>
-        box(w, [l, 0.1, 0.03], [-0.95 + l / 2, 0.3 - j * 0.24, 0.05], 0.014, j === 2 ? orange : blue),
-      );
-    w.position.set(i * 0.34 - 0.34, 0.3 - i * 0.3, i * 0.42);
-    windows.add(w);
-  }
-  const key = new T.Group(),
-    brass = surface(new T.MeshStandardMaterial({ color: "#f0a24c", roughness: 0.26, metalness: 1 }), "brushed", 0.5, 1);
-  key.add(new T.Mesh(new T.TorusGeometry(0.52, 0.16, 18, 44), brass));
-  box(key, [0.24, 1.9, 0.24], [0, -1.4, 0], 0.1, brass);
-  box(key, [0.55, 0.22, 0.2], [0.3, -2.15, 0], 0.06, brass);
-  box(key, [0.4, 0.22, 0.2], [0.24, -1.75, 0], 0.06, brass);
-  key.children.forEach((c) => (c.position.y += 0.9));
-  const exhibits = [books, hat, chip, windows, key];
-  const tilt = [0.28, 0.35, 0.85, 0.05, 0];
-  exhibits.forEach((p) => scene.add(p === books || p === chip ? p : fuse(p, true)));
-  const motes = bokeh(60, [26, 12, 8], "#9fd0ff", 0.14);
-  motes.position.z = 3;
-  scene.add(motes);
+  // The internship: a scanned laptop with my own code on its screen.
+  const notebook = new T.Group(),
+    machine = scanned("notebook", 3);
+  machine.position.y = new T.Box3().setFromObject(machine).getSize(V(0, 0, 0)).y / 2;
+  notebook.add(machine);
+  machine.traverse((o) => {
+    if (!(o instanceof T.Mesh) || (o.material as T.Material).name !== "classic_laptop_screen") return;
+    const shape = (o.geometry = o.geometry.clone()) as T.BufferGeometry,
+      at = shape.attributes.position,
+      { min, max } = (shape.computeBoundingBox(), shape.boundingBox!),
+      uv = new Float32Array(at.count * 2);
+    for (let i = 0; i < at.count; i++) uv.set([(at.getX(i) - min.x) / (max.x - min.x), (at.getY(i) - min.y) / (max.y - min.y)], i * 2);
+    shape.setAttribute("uv", new T.BufferAttribute(uv, 2));
+    o.material = new T.MeshBasicMaterial({ map: listing() });
+  });
+  // The treasure hunt: a captain's compass.
+  const compass = new T.Group(),
+    brass = scanned("compass", 2.1);
+  compass.add(brass);
+  const exhibits = [books, hat, chip, notebook, compass];
+  exhibits.forEach((p) => scene.add(p === hat ? fuse(p, true) : p));
+  const tilt = [0, 0.16, 1.02, 0, 0];
+  // Everything stands on the table, whatever way it leans.
+  const feet = exhibits.map((p, i) => {
+    p.rotation.x = tilt[i];
+    p.updateMatrixWorld(true);
+    return TOP - new T.Box3().setFromObject(p).min.y;
+  });
+  // The board rests against a block of the same wood.
+  const rest = box(scene, [1.2, 1.1, 0.5], [0, TOP + 0.55, 0], 0.03, gloss("#6b4530", 0.6));
   shadows(scene, key3, 12);
+  // The fuse burns along the tabletop.
   const line = signal(
-    Array.from({ length: 60 }, (_, i) => V(-30 + i, Math.sin(i * 0.55) * 0.45, -1.6 + Math.cos(i * 0.4) * 0.8)),
-    0.032, 0.35, 1.2,
+    Array.from({ length: 90 }, (_, i) => V(-44.5 + i, TOP + 0.05, 2.15 + Math.sin(i * 0.5) * 0.34)),
+    0.026, 0.12, 0.9,
   );
-  scene.add(line.group);
+  table.add(line.group);
+  line.group.position.copy(table.position).negate();
   return {
     scene,
     camera: lens,
@@ -1155,21 +1182,17 @@ void main(){ float fibre=.5+.5*sin(vUv.y*150.+fold*9.); float edge=pow(abs(vUv.y
       const tall = portrait(f),
         z = tall ? 13 : 10.5;
       const width = 2 * z * Math.tan(T.MathUtils.degToRad(20)) * f.aspect;
-      lens.position.set(f.mx * 0.5, f.my * 0.3, z);
-      lens.lookAt(0, 0, 0);
-      lens.userData.focus = z - 0.6;
+      lens.position.set(f.mx * 0.5, 2.3 + f.my * 0.3, z);
+      lens.lookAt(f.mx * 0.2, 0.15, 0);
       exhibits.forEach((p, i) => {
         const x = stopAt(i, s, tall);
-        p.position.set(x * width, Math.sin(f.time * 0.9 + i) * 0.13, 0);
-        p.rotation.set(tilt[i], -x * 2.2 + 0.35 + Math.sin(f.time * 0.5 + i) * 0.12, i === 4 ? 0.5 : 0);
-        p.scale.setScalar(Math.max(0.001, 1.12 * (1 - ramp(Math.abs(x), 0.3, 0.75) * 0.7)) * (tall ? 0.95 : 1));
+        p.position.set(x * width, feet[i], 0);
+        p.rotation.y = -x * 0.9 + [0.1, 0.5, 0, -0.35, 0.3][i];
+        p.visible = Math.abs(x) < 1.1;
       });
-      silk.uniforms.time.value = f.time;
-      silk.uniforms.pan.value = s * 3.2;
-      specks.position.x = -s * 9;
-      motes.position.x = -s * 16 + 5;
-      line.group.position.x = -s * 1.5;
-      line.set(0.54 + Math.sin(f.time * 0.7) * 0.012);
+      rest.position.set(chip.position.x, rest.position.y, -0.55);
+      table.position.x = stopAt(2, s, tall) * width;
+      line.set((44.5 - table.position.x - 0.6) / 89);
     },
   };
 }
@@ -1177,15 +1200,15 @@ void main(){ float fibre=.5+.5*sin(vUv.y*150.+fold*9.); float edge=pow(abs(vUv.y
 function fridge(): FilmSet {
   const scene = new T.Scene(),
     lens = camera(38);
-  const outside = new T.Color("#bcd8f2"),
-    inside = new T.Color("#041c52");
+  const outside = new T.Color("#8c7f74"),
+    inside = new T.Color("#020713");
   const air = new T.Color();
+  const kitchen = visit(scene, "kitchen", { light: 0.8 });
   scene.background = air;
-  scene.fog = new T.Fog("#bcd8f2", 14, 46);
-  scene.environment = room("day");
-  scene.environmentIntensity = 0.3;
-  const sun = lights(scene, 1.5, "#9fd0ff");
-  const shell = surface(gloss("#1a5bff", 0.2), "drops", 0.5, 2),
+  scene.fog = new T.Fog("#bcd8f2", 30, 70);
+  const sun = lights(scene, 2, "#dfe9ff");
+  sun.position.set(7, 8, 7);
+  const shell = new T.MeshPhysicalMaterial({ color: "#1746c9", roughness: 0.34, roughnessMap: smudges(), clearcoat: 1, clearcoatRoughness: 0.06 }),
     lining = gloss("#f4f9ff", 0.5);
   const body = new T.Group();
   scene.add(body);
@@ -1196,15 +1219,15 @@ function fridge(): FilmSet {
   for (const y of [0.13, H - 0.13]) box(body, [W, 0.26, D], [0, y, 0], 0.1, shell);
   const back = new T.Mesh(
     new T.PlaneGeometry(W, H),
-    new T.MeshBasicMaterial({ color: new T.Color(0.42, 0.66, 0.95), transparent: true }),
+    new T.MeshStandardMaterial({ color: "#e9f1f8", roughness: 0.5, transparent: true }),
   );
   back.position.set(0, H / 2, -D / 2 + 0.05);
   body.add(back);
-  const shelves = [1.5, 2.75, 3.85].map((y) => {
-    const shelf = box(body, [W - 0.5, 0.05, D - 0.5], [0, y, -0.15], 0.02,
+  for (const x of [-1, 1]) box(body, [0.04, H - 0.5, D - 0.16], [x * (W / 2 - 0.25), H / 2, 0], 0.015, lining);
+  for (const y of [0.28, H - 0.28]) box(body, [W - 0.48, 0.04, D - 0.16], [0, y, 0], 0.015, lining);
+  for (const y of [1.5, 2.75, 3.85])
+    box(body, [W - 0.5, 0.05, D - 0.5], [0, y, -0.15], 0.02,
       new T.MeshStandardMaterial({ color: "#a9d6ff", transparent: true, opacity: 0.55, roughness: 0.1 }));
-    return shelf;
-  });
   const door = new T.Group();
   door.position.set(W / 2, H / 2, D / 2 + 0.02);
   body.add(door);
@@ -1293,20 +1316,28 @@ function fridge(): FilmSet {
     scene.add(pod);
     return pod;
   });
-  // Three models in the cold: the request is passed along until one answers.
+  // Three models, hanging like bulbs in the cold. The request is passed along until one lights up.
   const Z = -15;
+  const clear = new T.MeshPhysicalMaterial({ color: "#eaf2ff", roughness: 0.03, transparent: true, opacity: 0.16, clearcoat: 1, clearcoatRoughness: 0.02, side: T.DoubleSide, depthWrite: false });
   const models = [0, 1, 2].map((i) => {
     const g = new T.Group(),
-      shellMat = gloss("#4f8dff", 0.15);
-    const core = new T.Mesh(new T.IcosahedronGeometry(0.85, 1), shellMat);
-    const cage = new T.Mesh(
-      new T.IcosahedronGeometry(1.25, 1),
-      new T.MeshBasicMaterial({ color: "#a8d0ff", wireframe: true, transparent: true, opacity: 0.35 }),
-    );
-    g.add(core, cage);
+      bulb = scanned("bulb", 2.3);
+    let wire!: T.MeshStandardMaterial;
+    bulb.traverse((o) => {
+      if (!(o instanceof T.Mesh)) return;
+      if ((o.material as T.Material).transparent) o.material = clear;
+      else o.material = wire = (o.material as T.MeshStandardMaterial).clone();
+    });
+    bulb.rotation.z = Math.PI;
+    const cord = new T.Mesh(new T.CylinderGeometry(0.035, 0.035, 12, 10), gloss("#15171c", 0.6));
+    cord.position.y = 7.1;
+    const warm = new T.Sprite(new T.SpriteMaterial({ map: radial("#ffb061"), transparent: true, depthWrite: false, blending: T.AdditiveBlending }));
+    warm.scale.setScalar(4.4);
+    warm.position.y = -0.3;
+    g.add(bulb, cord, warm);
     scene.add(g);
     anchors["m" + i] = V(0, 0, 0);
-    return { g, core, cage, shellMat };
+    return { g, wire, warm };
   });
   const strip = box(body, [W - 0.9, 0.05, 0.08], [0, H - 0.3, 0.85], 0.02, glow(1.4, 2.1, 2.8));
   strip.visible = true;
@@ -1315,15 +1346,14 @@ function fridge(): FilmSet {
   scene.add(spill);
   fuse(door);
   fuse(body, false, [strip]);
-  shadows(scene, sun, 7, -0.12, body);
+  shadows(scene, sun, 7);
   const flakes = dust(700, [26, 18, 44], "#ffffff", 0.11);
   flakes.position.z = -8;
   scene.add(flakes);
   const runner = spark(1.5);
   scene.add(runner);
-  const limited = new T.Color("#39435c"),
-    ready = new T.Color("#4f8dff"),
-    chosen = new T.Color(ORANGE);
+  const icy = new T.Color("#cfeaff"),
+    amber = new T.Color("#ffb061");
   const target = V(0, 0, 0);
   return {
     scene,
@@ -1343,14 +1373,18 @@ function fridge(): FilmSet {
       const end = Z + (tall ? 24 : 10.4);
       lens.position.set(
         Math.sin(angle) * out + f.mx * 0.4 * (1 - dive * 0.5),
-        mix(3.1, 2.7, dive) + f.my * 0.25,
+        mix(4.2, 2.7, dive) + f.my * 0.25,
         mix(Math.cos(angle) * out, end, dive) - ramp(s, 1, 2) * 4,
       );
       lens.lookAt(0, mix(2.5, 2.6, dive), mix(0, Z, dive));
-      lens.userData.focus = mix(out - 1, lens.position.z - Z, dive);
       door.rotation.y = open * 2.05;
-      cold.intensity = open * 5 * (1 - ramp(s, 0.36, 0.46));
-      (back.material as T.MeshBasicMaterial).opacity = 1 - ramp(s, 0.38, 0.46);
+      const won = ramp(s, 0.76, 0.79);
+      cold.intensity = open * 5 * (1 - ramp(s, 0.36, 0.46)) + won * 26;
+      cold.color.copy(icy).lerp(amber, won);
+      cold.position.set(0, 3.6, 0.9);
+      if (won) cold.position.copy(models[2].g.position).add(V(0, -0.4, 1.4));
+      kitchen.visible = s < 0.41;
+      (back.material as T.Material).opacity = 1 - ramp(s, 0.38, 0.46);
       back.visible = s < 0.46;
       air.copy(outside).lerp(inside, ramp(s, 0.37, 0.48));
       scene.fog!.color.copy(air);
@@ -1369,18 +1403,19 @@ function fridge(): FilmSet {
       flakes.rotation.z = s * 0.4;
       flakes.position.y = ((-f.time * 0.12) % 2) + 2;
       const gap = tall ? 3.1 : 4.3;
-      models.forEach(({ g, core, cage, shellMat }, i) => {
+      models.forEach(({ g, wire, warm }, i) => {
         const o = (i - 1) * gap;
-        g.position.set(tall ? 0 : o, tall ? 2.6 - o : 3.2, Z);
         const live = ramp(s, 0.43 + i * 0.03, 0.54 + i * 0.03);
-        g.scale.setScalar(Math.max(0.001, live * 0.88));
-        const busy = i === 0 ? ramp(s, 0.62, 0.64) : i === 1 ? ramp(s, 0.69, 0.71) : 0,
-          won = i === 2 ? ramp(s, 0.76, 0.8) : 0;
-        shellMat.color.copy(ready).lerp(limited, busy).lerp(chosen, won);
-        shellMat.emissive.copy(chosen).multiplyScalar(won * 1.2);
-        core.rotation.set(f.time * 0.3, f.time * (0.4 + won * 2), 0);
-        cage.rotation.set(-f.time * 0.2, -f.time * 0.3, 0);
-        cage.scale.setScalar(1 + won * 0.25 + Math.sin(busy * Math.PI) * 0.35);
+        g.position.set(tall ? 0 : o, (tall ? 2.6 - o : 3.4) + (1 - live) * 7, Z);
+        g.rotation.z = Math.sin(f.time * 0.7 + i * 2) * 0.025;
+        // The first two flare as the request lands, stutter, and die. The third holds.
+        const at = [0.62, 0.69, 0.76][i],
+          hit = ramp(s, at, at + 0.012),
+          dead = i < 2 ? ramp(s, at + 0.02, at + 0.05) : 0,
+          stutter = i < 2 && hit > 0 && dead < 1 ? (Math.sin(s * 2600) > 0 ? 1 : 0.25) : 1;
+        const power = hit * (1 - dead) * stutter * (i < 2 ? 0.55 : 1);
+        wire.emissiveIntensity = 0.06 + power * 14;
+        warm.material.opacity = power * 0.55;
         anchors["m" + i].copy(g.position).add(tall ? V(2.45, 0.4, 0) : V(0, -1.45, 0));
       });
       const hop = (a: number, b: number) => ramp(s, a, b);
@@ -1400,10 +1435,9 @@ function fridge(): FilmSet {
 function corridor(): FilmSet {
   const scene = new T.Scene(),
     lens = camera(54);
-  scene.background = new T.Color("#04051c");
-  scene.fog = new T.Fog("#04051c", 8, 46);
-  scene.environment = room("night");
-  scene.environmentIntensity = 0.5;
+  // A glass bridge above a city at night.
+  visit(scene, "city", { light: 0.4, dim: 0.75 });
+  scene.fog = new T.Fog("#04051c", 14, 70);
   lights(scene, 1.1, "#5a5cff");
   const count = 34,
     step = 2.4,
@@ -1486,10 +1520,6 @@ function corridor(): FilmSet {
     0.022, 0.12, 1,
   );
   scene.add(path.group);
-  const haze = bokeh(120, [6, 4, 80], "#8b86ff", 0.13);
-  haze.position.set(0, 2, -36);
-  const far = beam(V(0, 2.2, -74), V(0, 1.9, -40), 1.2, 3.4, "#6f6bff", 0.28);
-  scene.add(haze, far);
   fuse(scene);
   const light = new T.PointLight("#ff7a22", 6, 10, 1.6);
   scene.add(light);
@@ -1508,7 +1538,6 @@ function corridor(): FilmSet {
         : 1 - i * 17 - (u < 0.62 ? ramp(u, 0, 0.62) * 7.2 : 7.2 + ramp(u, 0.62, 1) * 9.8);
       lens.position.set(f.mx * 0.5 + Math.sin(z * 0.16) * 0.3, 1.75 + f.my * 0.2, z);
       lens.rotation.set(f.my * 0.03, -f.mx * 0.07, Math.sin(z * 0.11) * 0.05 * (1 + ramp(s, 1, 2) * 4));
-      lens.userData.focus = 6.5;
       gates.forEach(({ leaves, sign, z: at, person }, j) => {
         const near = ramp(z, at + 8.4, at + 3.6);
         const open = j === i || z < at ? 1 - near : near < 1 ? 1 - near : 0;
@@ -1525,10 +1554,9 @@ function corridor(): FilmSet {
 function volt(): FilmSet {
   const scene = new T.Scene(),
     lens = camera(40);
-  scene.background = new T.Color("#010208");
-  scene.fog = new T.Fog("#010208", 16, 42);
-  scene.environment = room("night");
-  scene.environmentIntensity = 1.1;
+  // An old switch room with the power out.
+  const hall = visit(scene, "plant", { light: 0.55, panels: [[-6, 5, 4, 8, 1.1, "#cfe0ff", 6], [7, 2, 2, 0.8, 8, "#5a7dff", 8]] });
+  const gloom = new T.Color("#7f95cf");
   const key5 = lights(scene, 2.2, "#3b5dff");
   const steel = gloss("#7d8699", 0.24, 0.95),
     dark = gloss("#22262f", 0.4, 0.9),
@@ -1582,21 +1610,14 @@ function volt(): FilmSet {
       cubes.push({ mesh, group: g, level: i, index: cubes.length });
     }
   });
-  const grid = new T.GridHelper(60, 60, "#1b2d8a", "#0b1440");
-  grid.position.y = -3.05;
-  scene.add(grid);
   const flash = new T.PointLight("#6d83ff", 0, 22, 1.3);
   flash.position.set(0, 0.3, 2);
   scene.add(flash);
-  const ash = bokeh(70, [18, 9, 10], "#7f8dff", 0.14);
-  ash.position.z = 3;
-  const top = beam(V(0, 9, 0), V(0, -3, 0), 0.5, 3.6, "#4d6bff", 0.22);
-  scene.add(ash, top);
-  shadows(scene, key5, 9);
+  shadows(scene, key5, 9, -3.03);
   const anchors: Record<string, T.Vector3> = { v0: V(0, 0, 0), v1: V(0, 0, 0), v2: V(0, 0, 0) };
   const ember = spark(1.5);
   scene.add(ember);
-  const white = new T.Color("#dfe9ff"),
+  const white = new T.Color("#aebbd4"),
     wide = new T.Color();
   return {
     scene,
@@ -1614,7 +1635,6 @@ function volt(): FilmSet {
       const d = (mix(7, 9.4, ramp(s, -1, 0.2)) + built * 2.6) * zoom + ramp(s, 1, 2) * 6;
       lens.position.set(Math.sin(a) * d + f.mx * 0.5, 0.4 + built * 2.2 + f.my * 0.3, Math.cos(a) * d);
       lens.lookAt(0, mix(0, -0.35, built), 0);
-      lens.userData.focus = d - 0.4;
       const reach = 1.25 + ramp(s, 0.24, 0.5) * 9;
       probes.forEach((p, i) => {
         p.position.x = (i ? 1 : -1) * reach;
@@ -1641,8 +1661,8 @@ function volt(): FilmSet {
         at.needsUpdate = true;
       });
       flash.intensity = live * (34 + Math.sin(tick * 12.3) * 20) + built * 12;
-      top.material.uniforms.power.value = 0.22 * built;
-      ash.rotation.y = f.time * 0.03;
+      // Every arc throws its light on the walls; once the total is split, the room stays lit.
+      (hall.material.uniforms.tint.value as T.Color).copy(gloom).multiplyScalar(0.42 + live * (0.2 + 0.16 * Math.sin(tick * 12.3)) + built * 0.3);
       const gap = portrait(f) ? 1.55 : 1.9;
       cubes.forEach(({ mesh, group, level, index }) => {
         const drop = ramp(s, 0.28 + index * 0.014, 0.4 + index * 0.014),
@@ -1674,19 +1694,16 @@ export const stack: [string, string[]][] = [
 function keycaps(): FilmSet {
   const scene = new T.Scene(),
     lens = camera(34);
-  scene.background = new T.Color("#e9e2d4");
-  scene.environment = room("day");
-  scene.environmentIntensity = 0.27;
-  const key6 = lights(scene, 1.7, "#86a8ff");
+  visit(scene, "studio", { light: 0.8 });
+  const key6 = lights(scene, 2.1, "#cfdcff");
   const all = stack.flatMap(([, list], group) => list.map((text) => ({ text, group })));
   const columns = 7,
     rows = Math.ceil(all.length / columns);
   const base = new T.Group();
   scene.add(base);
   const plate = box(base, [columns * 1.62 + 0.7, 0.6, rows * 1.32 + 0.7], [0, -0.55, 0], 0.26, gloss("#1a50ee", 0.25));
-  const floor = shade(22, 0.42);
-  floor.position.y = -0.9;
-  base.add(floor);
+  // The desk it stands on.
+  const floor = box(scene, [52, 0.9, 30], [0, -1.36, 0], 0.12, timber(4, 2.3));
   // The switches the caps sit on, seen when a row lifts.
   const housing = new T.InstancedMesh(new RoundedBoxGeometry(0.86, 0.3, 0.86, 2, 0.06), gloss("#10162b", 0.5), all.length),
     stem = new T.InstancedMesh(new T.BoxGeometry(0.26, 0.34, 0.26), gloss(ORANGE, 0.45), all.length),
@@ -1722,7 +1739,7 @@ function keycaps(): FilmSet {
     mouse = new T.Vector2();
   const ember = spark(1.9);
   base.add(ember);
-  shadows(scene, key6, 12, -0.88);
+  shadows(scene, key6, 12);
   const poke = V(0, 0, 99);
   let tapped = 0;
   return {
@@ -1740,7 +1757,6 @@ function keycaps(): FilmSet {
       lens.position.set(Math.sin(a) * Math.cos(tip) * d, Math.sin(tip) * d, Math.cos(a) * Math.cos(tip) * d);
       lens.lookAt(0, mix(3.5, 0, set), 0);
       lens.updateMatrixWorld();
-      lens.userData.focus = lens.position.length() - 1;
       ray.setFromCamera(mouse.set(f.mx, f.my), lens);
       const over = ray.ray.intersectPlane(plane, hit);
       if (f.tap !== tapped) {
@@ -1778,7 +1794,7 @@ function keycaps(): FilmSet {
         if (on) { bx += c.home.x; bz += c.home.z; n++; }
       });
       plate.position.y = -0.55 - (1 - set) * 7 - ramp(s, 1, 1.7) * 6;
-      floor.visible = s > 0;
+      floor.position.y = -1.36 - (1 - set) * 7;
       ember.visible = n > 0;
       if (n) ember.position.lerp(hit.set(bx / n, 2.5, bz / n), 0.12);
     },
@@ -1789,42 +1805,34 @@ export const legs = ["Sensor", "Backend", "Model", "Screen"];
 function track(): FilmSet {
   const scene = new T.Scene(),
     lens = camera(44);
-  scene.background = new T.Color("#ff8a3c");
-  scene.fog = new T.Fog("#f2642a", 24, 95);
-  scene.environment = room("dusk");
-  scene.environmentIntensity = 0.7;
-  const sun = new T.DirectionalLight("#ffc89a", 2.2);
-  sun.position.set(14, 7, -18);
-  const fill = new T.DirectionalLight("#5f86ff", 0.75);
+  // A real stadium. The pitch in the photograph carries on from the grass laid beside the lanes.
+  visit(scene, "stadium", { light: 0.95, dim: 0.5, tint: "#f0f2ff" });
+  const sun = new T.DirectionalLight("#fff0d8", 2.3);
+  const fill = new T.DirectionalLight("#bcd4ff", 0.6);
   fill.position.set(-8, 7, 12);
-  scene.add(sun, fill);
-  sun.target.position.set(0, 0, 0);
-  scene.add(sun.target);
-  const sky = new T.Mesh(
-    new T.PlaneGeometry(420, 130),
-    new T.ShaderMaterial({
-      depthWrite: false,
-      fog: false,
-      vertexShader: `varying vec2 vUv; void main(){ vUv=uv; gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.); }`,
-      fragmentShader: `varying vec2 vUv;
-void main(){ vec2 q=(vUv-vec2(.5,.5))*vec2(420.,130.); float h=clamp(q.y/48.,0.,1.);
- vec3 c=mix(vec3(1.,.34,.06),vec3(.72,.12,.13),smoothstep(0.,.35,h)); c=mix(c,vec3(.05,.045,.3),smoothstep(.25,1.,h));
- float d=length(q-vec2(0.,7.5)); c+=vec3(1.,.5,.12)*exp(-d*.075)*.85; c=mix(c,vec3(2.1,1.35,.6),1.-smoothstep(8.7,9.,d));
- gl_FragColor=vec4(c,1.); }`,
-    }),
-  );
-  sky.position.set(0, 0, -90);
-  sky.renderOrder = -1;
-  scene.add(sky);
+  scene.add(sun, fill, sun.target);
+  const turf = tile("grass").clone();
+  turf.colorSpace = T.SRGBColorSpace;
+  turf.repeat.set(70, 9);
+  turf.needsUpdate = true;
+  const fade = canvas(4, 128),
+    edge = fade.ctx.createLinearGradient(0, 0, 0, 128);
+  edge.addColorStop(0, "#000");
+  edge.addColorStop(0.75, "#fff");
+  fade.ctx.fillStyle = edge;
+  fade.ctx.fillRect(0, 0, 4, 128);
   const ground = new T.Mesh(
-    new T.PlaneGeometry(400, 200),
-    new T.MeshStandardMaterial({ color: "#1b2f9c", roughness: 0.85 }),
+    new T.PlaneGeometry(280, 36),
+    new T.MeshStandardMaterial({ map: turf, alphaMap: fade.texture, transparent: true, color: "#7fa83c", roughness: 1 }),
   );
   ground.rotation.x = -Math.PI / 2;
-  ground.position.y = -0.02;
+  ground.position.set(34, -0.02, -22);
   scene.add(ground);
   const LEG = 17;
-  const lane = new T.Mesh(new T.PlaneGeometry(220, 8.8), surface(new T.MeshStandardMaterial({ color: "#0f45ee", roughness: 1 }), "rubber", 0.9, 1));
+  const rubber = tile("track").clone();
+  rubber.colorSpace = T.SRGBColorSpace;
+  rubber.needsUpdate = true;
+  const lane = new T.Mesh(new T.PlaneGeometry(220, 8.8), surface(new T.MeshStandardMaterial({ map: rubber, color: "#ff8a68", roughness: 0.95 }), "rubber", 1, 1));
   tileUp(lane.geometry, 110, 4.4);
   lane.rotation.x = -Math.PI / 2;
   lane.position.set(LEG * 2, 0, 0);
@@ -1837,7 +1845,7 @@ void main(){ vec2 q=(vUv-vec2(.5,.5))*vec2(420.,130.); float h=clamp(q.y/48.,0.,
     scene.add(l);
   }
   for (let i = 1; i < 5; i++) {
-    const mark = new T.Mesh(new T.PlaneGeometry(0.14, 8.8), i === 4 ? white : new T.MeshBasicMaterial({ color: ORANGE }));
+    const mark = new T.Mesh(new T.PlaneGeometry(0.14, 8.8), white);
     mark.rotation.x = -Math.PI / 2;
     mark.position.set(i * LEG, 0.014, 0);
     scene.add(mark);
@@ -1849,54 +1857,6 @@ void main(){ vec2 q=(vUv-vec2(.5,.5))*vec2(420.,130.); float h=clamp(q.y/48.,0.,
     text.position.set((i + 0.5) * LEG, 0.02, 2.9);
     (text.material as T.MeshBasicMaterial).opacity = 0.92;
     scene.add(text);
-  });
-  const flashMap = radial("#ffffff");
-  // A stand full of people: sixteen figures rendered from the same bodies as the runners, standing as cut-outs.
-  const folk = tile("crowd");
-  folk.colorSpace = T.SRGBColorSpace;
-  folk.needsUpdate = true;
-  const m = new T.Matrix4(),
-    people = new T.BufferGeometry(),
-    spots: number[] = [], uvs: number[] = [], shades: number[] = [], faces: number[] = [];
-  for (let row = 4; row >= 0; row--)
-    for (let i = 0; i < 112; i++) {
-      if (rand() < 0.07) continue;
-      const who = Math.floor(rand() * 16),
-        x = -30 + i * 1.12 + rand() * 0.5,
-        y = 0.45 + row * 0.95,
-        z = -12.7 - row * 1.5,
-        high = (1.06 + rand() * 0.14) * 2.42,
-        half = high * 0.2,
-        flip = rand() < 0.5 ? 1 : 0,
-        u = (who % 8) / 8,
-        v = who < 8 ? 0.5 : 0,
-        lit = 0.34 + rand() * 0.3,
-        at = spots.length / 3;
-      for (const [sx, sy] of [[0, 0], [1, 0], [1, 1], [0, 1]]) {
-        spots.push(x + (sx * 2 - 1) * half, y + sy * high, z);
-        uvs.push(u + (flip ? 1 - sx : sx) / 8, v + sy / 2);
-        shades.push(lit * 1.05, lit * 0.9, lit);
-      }
-      faces.push(at, at + 1, at + 2, at, at + 2, at + 3);
-    }
-  people.setAttribute("position", new T.Float32BufferAttribute(spots, 3));
-  people.setAttribute("uv", new T.Float32BufferAttribute(uvs, 2));
-  people.setAttribute("color", new T.Float32BufferAttribute(shades, 3));
-  people.setIndex(faces);
-  const crowd = new T.Mesh(people, new T.MeshBasicMaterial({ map: folk, alphaTest: 0.5, vertexColors: true }));
-  scene.add(crowd);
-  for (let i = 0; i < 5; i++) box(scene, [130, 0.9, 1.5], [LEG * 2, i * 0.95, -13 - i * 1.5], 0.05, gloss("#101f6b", 0.8));
-  for (let i = 0; i < 5; i++) {
-    const x = -14 + i * 24;
-    box(scene, [0.28, 15, 0.28], [x, 7.5, -22], 0.1, gloss("#141d4d"));
-    for (let j = 0; j < 6; j++) box(scene, [0.8, 0.7, 0.2], [x + ((j % 3) - 1), 14 + Math.floor(j / 3) * 0.9, -21.8], 0.08, glow(2.6, 2.1, 1.5));
-  }
-  // Phones and cameras going off in the stand.
-  const flashes = Array.from({ length: 14 }, (_, i) => {
-    const s = new T.Sprite(new T.SpriteMaterial({ map: flashMap, color: new T.Color(3, 3, 3.4), transparent: true, depthWrite: false }));
-    s.position.set(-20 + i * 7 + rand() * 5, 1.4 + Math.floor(rand() * 5) * 0.95, -12);
-    scene.add(s);
-    return s;
   });
   const team = ["#1252ff", "#f3ecdf", "#4b2bd6", "#08154d"].map((c, i) => {
     const r = makeRunner(c, [ORANGE, "#f2f4f7", "#f2f4f7", ORANGE][i], ["#f3c9ad", "#efc0a2", "#f6d2ba", "#ecbb9b"][i], false, ["#3a2416", "#8a5f33", "#24160e", "#5b3a20"][i]),
@@ -1914,13 +1874,6 @@ void main(){ vec2 q=(vUv-vec2(.5,.5))*vec2(420.,130.); float h=clamp(q.y/48.,0.,
   halo.children[1].visible = false;
   baton.add(stick, halo);
   scene.add(baton);
-  const streaks = new T.InstancedMesh(new T.BoxGeometry(1, 0.014, 0.014), new T.MeshBasicMaterial({ color: new T.Color(1.6, 1, 0.6), transparent: true, opacity: 0.55 }), 46);
-  const seeds = Array.from({ length: 46 }, () => [rand(), rand() * 3.4 + 0.2, rand() * 7 - 4, rand() * 3 + 1]);
-  streaks.frustumCulled = false;
-  scene.add(streaks);
-  for (let i = 0; i < 5; i++) scene.add(beam(V(-14 + i * 24, 14.4, -21), V(-10 + i * 24, 0, 1), 0.7, 6, "#ffd9a8", 0.2));
-  const embers = bokeh(90, [34, 7, 9], "#ffb070", 0.2);
-  scene.add(embers);
   const tape = box(scene, [0.05, 0.16, 8.8], [LEG * 4, 1.25, 0], 0.02, white);
   const medal = makeMedal();
   scene.add(medal);
@@ -1965,23 +1918,9 @@ void main(){ vec2 q=(vUv-vec2(.5,.5))*vec2(420.,130.); float h=clamp(q.y/48.,0.,
         d = (tall ? 9.5 : 7.2) - won * 1.2;
       lens.position.set(cx + 1.2 + swing * 3.4 + f.mx * 0.4, 1.35 + swing * 0.5 + f.my * 0.25 + ramp(s, -1, 0) * 0.3 + ramp(s, 1, 2) * 5, d + ramp(s, -1, 0) * -0.6 + 0.6);
       lens.lookAt(cx + 0.9, mix(1.45, 1.9, won), 0);
-      lens.userData.focus = mix(d + 0.4, 4.75, won);
-      sky.position.x = lens.position.x + (lens.position.x - cx) * 0.6 + 6;
-      // The low sun travels with the runners and throws their shadows at the lens.
-      sun.position.set(cx + 9, 6.5, -15);
+      // The sun travels with the runners, so their shadows stay sharp.
+      sun.position.set(cx + 8, 12, 9);
       sun.target.position.set(cx, 0, 0);
-      embers.position.set(cx - ((u * 5) % 3), 3, 2);
-      flashes.forEach((o, i) => {
-        const k = Math.max(0, Math.sin(f.time * (1.1 + (i % 5) * 0.23) + i * 9.1) - 0.93) * 14;
-        o.visible = k > 0;
-        o.scale.setScalar(k * 1.5);
-      });
-      streaks.visible = s < 0.8;
-      seeds.forEach(([x, y, z, l], k) => {
-        m.makeScale(l, 1, 1).setPosition(cx + ((((x * 30 - u * 34) % 30) + 30) % 30) - 15, y, z);
-        streaks.setMatrixAt(k, m);
-      });
-      streaks.instanceMatrix.needsUpdate = true;
       tape.visible = u < 4;
       medal.visible = won > 0.01;
       medal.position.set(cx + (tall ? 1.3 : 0.9), mix(7, 1.95, won) + ramp(s, 1, 1.8) * 1.5, d - 4.2);
@@ -1999,24 +1938,34 @@ export async function prepare(renderer: T.WebGLRenderer) {
   studio = renderer;
   rooms = {};
   pmrem = null;
-  // Everything starts downloading now; only what the opening shows is waited for.
-  const rest = [need(...SURFACES), fetchProps(...OBJECTS)];
-  rest.forEach((r) => r.catch(() => {}));
+  // The first scene starts downloading now; only what the opening shows is waited for.
+  need(...SURFACES).catch(() => {});
   await Promise.all([
     need("brushed", "floor_n", "smudge", "room-night"),
     ...["75%", "87.5%"].map((width) => document.fonts.load(`900 ${width === "75%" ? "condensed" : "semi-condensed"} 80px "Mona Sans"`)),
   ]);
 }
-const SURFACES = ["brushed", "floor_n", "smudge", "room-night", "plastic", "walnut", "walnut_n", "peel", "leather", "room-day", "weave", "drops", "knurl", "room-dusk", "track_n", "crowd"];
-const OBJECTS = ["books", "board", "apple", "pomegranate", "lime", "avocado", "kiwi", "lychee", "runner", "eye"];
+const SURFACES = ["brushed", "floor_n", "smudge", "room-night", "plastic", "walnut", "walnut_n", "peel", "leather", "room-day", "weave", "drops", "knurl"];
+const OBJECTS = ["books", "board", "apple", "pomegranate", "lime", "avocado", "kiwi", "lychee", "runner", "eye", "notebook", "compass", "bulb"];
 const DESK = ["lamp", "plant"];
 let finale: FilmSet, dressDesk: () => void;
 /** One builder per world, so the opening keeps moving between them. Each returns its acts. */
 export const worlds: (() => Promise<[number, FilmSet][]>)[] = [
-  async () => { await need(...SURFACES); const [open, close, dress] = laptop(); finale = close; dressDesk = dress; return [[0, open], [8, close]]; },
-  ...[buddy, ribbon, fridge, corridor, volt, keycaps, track].map((make, i) => async (): Promise<[number, FilmSet][]> => {
-    if (make !== buddy && make !== volt && make !== keycaps) await fetchProps(...OBJECTS);
-    return [[i + 1, make()]];
-  }),
+  async () => {
+    await Promise.all([need(...SURFACES), arrive("den")]);
+    const [open, close, dress] = laptop();
+    finale = close;
+    dressDesk = dress;
+    // The film can start now. What the later scenes share arrives while it plays.
+    fetchProps(...OBJECTS).catch(() => {});
+    return [[0, open], [8, close]];
+  },
+  ...([[buddy, "loft"], [ribbon, "hill"], [fridge, "kitchen"], [corridor, "city"], [volt, "plant"], [keycaps, "studio"], [track, "stadium"]] as const).map(
+    ([make, place], i) => async (): Promise<[number, FilmSet][]> => {
+      const bare = make === buddy || make === volt || make === keycaps;
+      await Promise.all([arrive(place), bare || fetchProps(...OBJECTS), make === track && need("track_n", "track", "grass")]);
+      return [[i + 1, make()]];
+    },
+  ),
   async () => { await fetchProps(...DESK); dressDesk(); return [[8, finale]]; },
 ];

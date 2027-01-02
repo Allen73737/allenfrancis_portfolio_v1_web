@@ -20,16 +20,6 @@ html.filming body {
   font: 400 clamp(1.02rem, 0.95rem + 0.38vw, 1.35rem) / 1.5 "Mona Sans", var(--font-sans);
   letter-spacing: -0.008em;
 }
-.film[data-tone="light"],
-.film:not(.calm) .act.light,
-.calm .act.light {
-  --ink: #081129;
-  --hush: #16224ae6;
-}
-.film[data-tone="dark"] .act.cold {
-  --ink: #f5f7ff;
-  --hush: #f5f7ffd9;
-}
 .film > canvas {
   position: fixed;
   inset: 0;
@@ -63,11 +53,20 @@ html.filming body {
 .act.on .pin {
   opacity: 1;
 }
+/* A soft shadow under the copy, so white type reads over any photograph. */
+.film:not(.flat) .pin::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(90deg, rgb(4 5 9 / 0.72), rgb(4 5 9 / 0.4) 32%, transparent 58%), linear-gradient(0deg, rgb(4 5 9 / 0.6), transparent 30%), linear-gradient(180deg, rgb(4 5 9 / 0.62), transparent 17%);
+}
+.film:not(.flat) :is(.wake, .line, .relay) .pin::before {
+  background: linear-gradient(0deg, rgb(4 5 9 / 0.72), rgb(4 5 9 / 0.3) 28%, transparent 46%), linear-gradient(180deg, rgb(4 5 9 / 0.62), transparent 19%);
+}
 .beat {
   position: absolute;
   left: var(--edge);
   width: min(41vw, 680px);
-  perspective: 900px;
 }
 .act.on .beat.live :is(a, button) {
   pointer-events: auto;
@@ -160,7 +159,7 @@ html.filming body {
   color: var(--hush);
   text-wrap: pretty;
 }
-[data-tone="dark"] .act :is(p, h3, .tag) {
+.film:not(.calm) .act :is(p, .stop h3) {
   text-shadow: 0 1px 14px rgb(2 4 20 / 0.6);
 }
 .keys .beat {
@@ -193,13 +192,12 @@ html.filming body {
 }
 .c {
   display: inline-block;
-  will-change: transform;
 }
 .scribble {
   width: clamp(150px, 17vw, 270px);
   margin-bottom: 1.2rem;
   fill: none;
-  stroke: #1252ff;
+  stroke: #fff;
   stroke-width: 10;
   stroke-linecap: round;
   stroke-linejoin: round;
@@ -268,7 +266,10 @@ html.filming body {
 .tag > span {
   display: block;
   width: max-content;
-  margin: -0.8em 0 0 34px;
+  margin: -1.15em 0 0 34px;
+  padding: 0.35em 0.75em;
+  border-radius: 9px;
+  background: rgb(4 5 9 / 0.66);
   font-size: clamp(0.95rem, 1.15vw, 1.2rem);
   line-height: 1.3;
   font-weight: 600;
@@ -323,7 +324,6 @@ html.filming body {
   opacity: calc(1.25 - var(--far, 1) * 1.25);
 }
 .stop > * {
-  will-change: transform;
   transform: translateX(calc(var(--side, 0) * 70px)) rotate(calc(var(--side, 0) * 3deg));
 }
 .stop > .year {
@@ -476,7 +476,6 @@ html.filming body {
   mask-image: linear-gradient(transparent 8%, #000 26%, #000 72%, transparent 92%);
 }
 .roll {
-  will-change: transform;
   transform: translateY(100svh);
 }
 .credit {
@@ -512,7 +511,7 @@ html.filming body {
   color: var(--ink);
   transition: color 0.4s;
 }
-.film[data-tone="dark"] .relayLine span {
+.film .relayLine span {
   text-shadow: 0 0 10px #050a24, 0 1px 3px #050a24;
 }
 .relayLine::before {
@@ -660,6 +659,15 @@ html.filming body {
   font-weight: 550;
   color: #dfe7ff;
 }
+.unmute {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 30px;
+  text-align: center;
+  font-weight: 550;
+  color: #dfe7ff;
+}
 .film[data-ready] .curtain button {
   visibility: hidden;
 }
@@ -677,9 +685,7 @@ html.filming body {
   --spark: #ff2a1c;
   background: #020407;
 }
-.film.noir .act,
-.film.noir .act.light,
-.film.noir .act.cold {
+.film.noir .act {
   --ink: #f1f5f6;
   --hush: #d3dce0e6;
 }

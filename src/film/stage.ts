@@ -16,8 +16,6 @@ const looks: [number[], number[], number][] = [
   [[0.004, 0.0, 0.035], [1.06, 1.0, 0.94], 1.08],
 ];
 
-// How much falls out of focus in each act, as a share of the picture's height.
-const aperture = [0.0022, 0.003, 0.003, 0.0026, 0.0026, 0.003, 0.002, 0.009, 0.002];
 // Where it rains in the thriller cut.
 const weather = [0.55, 0, 0, 0, 0, 0.25, 0, 1, 0.5];
 
@@ -125,85 +123,20 @@ void main(){ float z=away(vUv), sum=0., turn=fract(52.9829*fract(dot(gl_FragCoor
   gl_FragColor=vec4(vec3(1.-sum*.15*smoothstep(26.,13.,z)),1.); }`,
 };
 
-// The lens blur is gathered at half size, where twice the samples cost half as much. Alpha keeps how far away the light came from.
-const away = `float away(vec2 p){ float z=texture2D(tDepth,clamp(p,.001,.998)*span).r*2.-1.; return 26./(260.05-z*259.95); }
-float smear(float z){ return min(abs(z-focus)/z,1.5)*blur; }`;
-const lens = {
-  uniforms: { tDiffuse: { value: null }, tDepth: { value: null }, span: { value: 1 }, focus: { value: 10 }, blur: { value: 0 }, aspect: { value: 1 }, seed: { value: 0 } },
-  vertexShader,
-  fragmentShader: `varying vec2 vUv; uniform sampler2D tDiffuse,tDepth; uniform float span,focus,blur,aspect,seed;
-${away}
-void main(){ float z=away(vUv), wide=smear(z); vec3 sum=min(max(texture2D(tDiffuse,vUv*span).rgb,0.),40.);
-  float total=1., deep=z, turn=6.2832*fract(52.9829*fract(dot(gl_FragCoord.xy+seed*5.588,vec2(.06711,.00584))));
-  if(wide>.0006) for(int i=0;i<18;i++){
-    float a=float(i)*2.39996+turn, k=sqrt((float(i)+.5)/18.)*wide; vec2 at=clamp(vUv+vec2(cos(a)/aspect,sin(a))*k,.001,.998);
-    vec3 tap=min(max(texture2D(tDiffuse,at*span).rgb,0.),40.); float far=away(at);
-    // Sharp things in front must not bleed into the blur behind them. Bright points bloom into discs.
-    float much=clamp(smear(far)/k,.02,1.)*(1.+min(max(tap.r,tap.b),4.)*.7);
-    sum+=tap*much; deep+=far*much; total+=much; }
-  gl_FragColor=vec4(sum/total,deep/total); }`,
-};
-const lensSoft = {
-  uniforms: { map: { value: null }, hop: { value: new T.Vector2() }, span: { value: 1 } },
-  vertexShader,
-  fragmentShader: `varying vec2 vUv; uniform sampler2D map; uniform vec2 hop; uniform float span; vec4 t(float x,float y){ return texture2D(map,clamp(vUv+vec2(x,y)*hop,.001,.998)*span); }
-void main(){ gl_FragColor=(t(-.75,-.75)+t(.75,-.75)+t(-.75,.75)+t(.75,.75))*.25; }`,
-};
-// Every frame is drawn a fraction of a pixel off and blended into the last ones, so edges settle like film instead of stairs.
-const settle = {
-  uniforms: { now: { value: null }, past: { value: null }, tDepth: { value: null }, span: { value: 1 }, pixel: { value: new T.Vector2() }, back: { value: new T.Matrix4() }, fresh: { value: 1 } },
-  vertexShader,
-  fragmentShader: `varying vec2 vUv; uniform sampler2D now,past,tDepth; uniform float span,fresh; uniform vec2 pixel; uniform mat4 back;
-vec3 at(float x,float y){ return texture2D(now,clamp(vUv+vec2(x,y)*pixel,.0005,.9995)*span).rgb; }
-void main(){ vec3 c=at(0.,0.);
-  if(fresh<1.){
-    vec3 n=at(0.,1.),s=at(0.,-1.),e=at(1.,0.),w=at(-1.,0.),a=at(1.,1.),b=at(-1.,1.),d=at(1.,-1.),f=at(-1.,-1.);
-    vec3 mean=(c+n+s+e+w+a+b+d+f)/9., dev=sqrt(max((c*c+n*n+s*s+e*e+w*w+a*a+b*b+d*d+f*f)/9.-mean*mean,0.))*1.15+.004;
-    // Nearest neighbour in depth, so the edge of an object travels with the object.
-    vec2 o=vec2(0.); float z=1.;
-    for(int i=0;i<5;i++){ vec2 q=i==0?vec2(0.):i==1?vec2(1.,1.):i==2?vec2(-1.,1.):i==3?vec2(1.,-1.):vec2(-1.,-1.); float k=texture2D(tDepth,clamp(vUv+q*pixel,.0005,.9995)*span).r; if(k<z){ z=k; o=q*pixel; } }
-    vec4 p=back*vec4((vUv+o)*2.-1.,z*2.-1.,1.); vec2 was=p.xy/p.w*.5+.5-o;
-    if(was.x>0.&&was.y>0.&&was.x<1.&&was.y<1.){
-      // A sharp bicubic read keeps the history from going soft as it is read again and again.
-      vec2 size=vec2(textureSize(past,0)), q=was*size, t1=floor(q-.5)+.5, g=q-t1;
-      vec2 w0=g*(-.5+g*(1.-.5*g)), w1=1.+g*g*(-2.5+1.5*g), w2=g*(.5+g*(2.-1.5*g)), w3=g*g*(-.5+.5*g), w12=w1+w2;
-      vec2 p0=(t1-1.)/size, p3=(t1+2.)/size, p12=(t1+w2/w12)/size;
-      vec4 h=vec4(texture2D(past,vec2(p12.x,p0.y)).rgb,1.)*w12.x*w0.y+vec4(texture2D(past,vec2(p0.x,p12.y)).rgb,1.)*w0.x*w12.y+vec4(texture2D(past,p12).rgb,1.)*w12.x*w12.y
-        +vec4(texture2D(past,vec2(p3.x,p12.y)).rgb,1.)*w3.x*w12.y+vec4(texture2D(past,vec2(p12.x,p3.y)).rgb,1.)*w12.x*w3.y;
-      c=mix(clamp(h.rgb/h.a,mean-dev,mean+dev),c,fresh);
-    }
-  }
-  gl_FragColor=vec4(c,1.); }`,
-};
-// The print: a light sharpen inside the range of the neighbours, and film grain at the size of the screen's own pixels.
-const print = {
-  uniforms: { map: { value: null }, pixel: { value: new T.Vector2() }, time: { value: 0 }, noir: { value: 0 } },
-  vertexShader,
-  fragmentShader: `varying vec2 vUv; uniform sampler2D map; uniform vec2 pixel; uniform float time,noir;
-void main(){ vec3 c=texture2D(map,vUv).rgb, n=texture2D(map,vUv+vec2(0.,pixel.y)).rgb, s=texture2D(map,vUv-vec2(0.,pixel.y)).rgb, e=texture2D(map,vUv+vec2(pixel.x,0.)).rgb, w=texture2D(map,vUv-vec2(pixel.x,0.)).rgb;
-  vec3 lo=min(c,min(min(n,s),min(e,w))), hi=max(c,max(max(n,s),max(e,w)));
-  c=clamp(c+(c-(n+s+e+w)*.25)*.6,lo,hi);
-  c+=(fract(sin(dot(gl_FragCoord.xy+mod(time,9.)*61.,vec2(12.9898,78.233)))*43758.545)-.5)*(.011+noir*.026);
-  gl_FragColor=vec4(c,1.); }`,
-};
-
+const away = `float away(vec2 p){ float z=texture2D(tDepth,clamp(p,.001,.998)*span).r*2.-1.; return 26./(260.05-z*259.95); }`;
 const grade = {
   uniforms: {
     tDiffuse: { value: null },
     tGlow: { value: null },
     tContact: { value: null },
-    tSoft: { value: null },
     span: { value: 1 },
     pixel: { value: new T.Vector2() },
     shaded: { value: 1 },
-    speed: { value: 0 },
     time: { value: 0 },
     shade: { value: new T.Vector3() },
     shine: { value: new T.Vector3(1, 1, 1) },
     rich: { value: 1 },
     tDepth: { value: null },
-    focus: { value: 10 },
-    blur: { value: 0 },
     aspect: { value: 1 },
     noir: { value: 0 },
     torch: { value: new T.Vector2() },
@@ -212,16 +145,17 @@ const grade = {
   },
   vertexShader,
   fragmentShader: `
-varying vec2 vUv; uniform sampler2D tDiffuse,tDepth,tGlow,tContact,tSoft; uniform vec2 pixel; uniform float span,shaded,speed,time,rich,focus,blur,aspect,noir,flash,rain; uniform vec3 shade,shine; uniform vec2 torch;
+varying vec2 vUv; uniform sampler2D tDiffuse,tDepth,tGlow,tContact; uniform vec2 pixel; uniform float span,shaded,time,rich,aspect,noir,flash,rain; uniform vec3 shade,shine; uniform vec2 torch;
 float hash(float n){ return fract(sin(n*91.345)*47453.545); }
 ${away}
 vec3 see(vec2 p){ return min(max(texture2D(tDiffuse,clamp(p,.0005,.9985)*span).rgb,0.),40.); }
 void main(){
   vec2 c=vUv-.5; vec3 col=see(vUv);
-  if(speed>.02){ vec2 o=c*dot(c,c)*speed*.045; col.r=see(vUv-o).r; col.b=see(vUv+o).b; }
-  float z=away(vUv), wide=blur>0.?smear(z):0.;
-  // Blurred light keeps the distance it came from, so the torch below lights it correctly.
-  if(wide>.0006){ vec4 soft=texture2D(tSoft,vUv*span); float k=smoothstep(.0006,.0021,wide); col=mix(col,soft.rgb,k); z=mix(z,soft.a,k); }
+  // A light sharpen that never leaves the range of the neighbours, so edges gain bite without halos.
+  vec3 n=see(vUv+vec2(0.,pixel.y)),s=see(vUv-vec2(0.,pixel.y)),e=see(vUv+vec2(pixel.x,0.)),w=see(vUv-vec2(pixel.x,0.));
+  vec3 lo=min(col,min(min(n,s),min(e,w))),hi=max(col,max(max(n,s),max(e,w)));
+  col=clamp(col+(col-(n+s+e+w)*.25)*.55,lo,hi);
+  float z=away(vUv);
   if(shaded>.5){ vec2 q=pixel*2.2; col*=(texture2D(tContact,vUv+q).r+texture2D(tContact,vUv-q).r+texture2D(tContact,vUv+vec2(q.x,-q.y)).r+texture2D(tContact,vUv+vec2(-q.x,q.y)).r)*.25; }
   col+=texture2D(tGlow,vUv).rgb*.62;
   if(noir>0.){
@@ -245,6 +179,7 @@ void main(){
   float l=dot(col,vec3(.299,.587,.114));
   col=mix(vec3(l),col,rich)*mix(vec3(1.),shine,l)+shade*(1.-l)*(1.-l);
   col=mix(col,col*col*(3.-2.*col),.16);
+  col+=(fract(sin(dot(gl_FragCoord.xy+mod(time,9.)*61.,vec2(12.9898,78.233)))*43758.545)-.5)*(.006+noir*.022);
   gl_FragColor=vec4(col,1.);
 }`,
 };
@@ -252,8 +187,6 @@ void main(){
 /** What a world looked like before the lights went out. */
 type Normal = { air: T.Color | null; fog: T.Color | null; room: number; lamps: [T.Light, number][] };
 const NIGHT = new T.Color("#020407");
-// Worlds that must be ready before the film starts. The rest follow while it plays.
-const FIRST = 2;
 const HOLD = 1.3,
   LEAVE = 1.15;
 const DEPTHS = 5;
@@ -266,19 +199,6 @@ export class Stage {
   private b: T.WebGLRenderTarget;
   /** The blend of two acts, used only during a cut. */
   private both: T.WebGLRenderTarget;
-  private soft: T.WebGLRenderTarget[];
-  /** The graded frame, and the two that take turns holding the settled picture. */
-  private graded: T.WebGLRenderTarget;
-  private past: T.WebGLRenderTarget[];
-  private lens = new T.ShaderMaterial({ ...lens, depthTest: false, depthWrite: false });
-  private lensSoft = new T.ShaderMaterial({ ...lensSoft, depthTest: false, depthWrite: false });
-  private settle = new T.ShaderMaterial({ ...settle, depthTest: false, depthWrite: false });
-  private print = new T.ShaderMaterial({ ...print, depthTest: false, depthWrite: false });
-  /** Where the last frame's camera stood, and for which act. */
-  private stood = new T.Matrix4();
-  private stands = new T.Matrix4();
-  private stage = -2;
-  private held = 0;
   private halo: T.WebGLRenderTarget[] = [];
   private creases: T.WebGLRenderTarget;
   private cut = new T.ShaderMaterial({ ...cut, depthTest: false, depthWrite: false });
@@ -290,34 +210,30 @@ export class Stage {
   private sets: FilmSet[] = [];
   private normal: Normal[] = [];
   private open: Ident | null = null;
-  /** On slow graphics the lens blur, bloom size and shadow rate give way before the motion does. */
+  /** On slow graphics contact shading and the shadow rate give way before sharpness does. */
   private lite = false;
   private retried = false;
   private loaded = 0;
   /** Frames since the last scroll, and the act on screen. */
   private resting = 0;
   private at = 0;
-  private focus = 10;
-  private pull = 1;
   private noir = 0;
   private storm = 6;
   private flash = 0;
   /** The thriller cut: the same story by torchlight. */
   dark = false;
-  /** Called when the studio lights come on, and when the film proper begins. */
-  cue: (moment: "strike" | "begin") => void = () => {};
+  /** Called when the studio lights come on, when the film proper begins, and when lightning strikes. */
+  cue: (moment: "strike" | "begin" | "storm") => void = () => {};
   private stars: T.Mesh[] = [];
   private drift = new T.Euler();
   private tint = [new T.Vector3(), new T.Vector3()];
   private wanted: ((canvas: HTMLCanvasElement) => void) | null = null;
   private fov: number[] = [];
   tap = 0;
-  private ratio = Math.min(devicePixelRatio, matchMedia("(pointer: coarse)").matches ? 2 : 1.5);
+  private ratio = Math.min(devicePixelRatio, 2);
   /** Share of full resolution used while things move. Anything at rest is always drawn in full. */
-  private level = (navigator.hardwareConcurrency ?? 8) <= 4 ? 0.75 : 1;
+  private level = 1;
   private span = 1;
-  /** Integrated graphics share the computer's own memory, so modest machines get fewer samples. */
-  private samples = (navigator.hardwareConcurrency ?? 8) <= 4 || ((navigator as { deviceMemory?: number }).deviceMemory ?? 8) <= 4 ? 0 : 4;
   /** One shadow map serves every act. Each needs it only while it is on screen. */
   private shadow: T.DirectionalLight["shadow"]["map"] = null;
   private calm = 0;
@@ -344,17 +260,13 @@ export class Stage {
       light: T.RenderTargetOptions = packed
         ? { type: T.UnsignedInt101111Type, format: T.RGBFormat, generateMipmaps: false }
         : { type: T.HalfFloatType };
-    const target = () => new T.WebGLRenderTarget(2, 2, { ...light, samples: this.samples, depthTexture: new T.DepthTexture(2, 2) });
+    const target = () => new T.WebGLRenderTarget(2, 2, { ...light, samples: 4, depthTexture: new T.DepthTexture(2, 2) });
     // Shadows refresh on alternate frames: half the work, and no eye can tell.
     this.renderer.shadowMap.autoUpdate = false;
     this.a = target();
     this.b = target();
     this.both = new T.WebGLRenderTarget(2, 2, { ...light, depthBuffer: false });
     this.creases = new T.WebGLRenderTarget(2, 2, { depthBuffer: false });
-    const flat = (o: T.RenderTargetOptions) => new T.WebGLRenderTarget(2, 2, { depthBuffer: false, ...o });
-    this.soft = [0, 1].map(() => flat({ type: T.HalfFloatType }));
-    this.graded = flat({});
-    this.past = [0, 1].map(() => flat({ type: T.HalfFloatType }));
     for (let i = 0; i < DEPTHS; i++) this.halo.push(new T.WebGLRenderTarget(2, 2, { ...light, depthBuffer: false }));
     this.cut.uniforms.tA.value = this.a.texture;
     this.cut.uniforms.tB.value = this.b.texture;
@@ -379,6 +291,8 @@ export class Stage {
   async rest(alive: () => boolean, first = 0) {
     const breathe = () => new Promise((done) => requestAnimationFrame(() => setTimeout(done, 24)));
     let built = 0;
+    // Worlds that must be ready before the film starts: the laptop, and the chapter asked for, if any. The rest follow while it plays.
+    const needed = first && first < 8 ? 2 : 1;
     const points = new T.Shape();
     for (let i = 0; i < 8; i++) {
       const r = i % 2 ? 0.1 : 0.34,
@@ -391,7 +305,7 @@ export class Stage {
       await breathe();
       // Past the opening, build only while the visitor is reading, unless they are about to need it.
       const missing = () => [this.at, this.at + 1].find((act) => act < 8 && !this.sets[act]);
-      while (built >= FIRST && alive() && !this.open && !(this.resting > 12 || missing() !== undefined)) await breathe();
+      while (built >= needed && alive() && !this.open && !(this.resting > 12 || missing() !== undefined)) await breathe();
       if (!alive()) return;
       const wanted = built === 1 && first < 8 ? first : missing(),
         at = Math.max(0, built ? waiting.indexOf(wanted ?? -1) : 0);
@@ -433,7 +347,7 @@ export class Stage {
       this.casting = -1;
       this.renderer.setRenderTarget(null);
       warm.dispose();
-      this.loaded = Math.min(1, ++built / FIRST);
+      this.loaded = Math.min(1, ++built / needed);
     }
   }
   get opening() {
@@ -462,10 +376,6 @@ export class Stage {
     }
     this.both.setSize(W, H);
     this.creases.setSize(W >> 1, H >> 1);
-    this.soft.forEach((t) => t.setSize(W >> 1, H >> 1));
-    this.graded.setSize(W, H);
-    this.past.forEach((t) => t.setSize(W, H));
-    this.stage = -2;
     this.halo.forEach((t, i) => t.setSize(Math.max(2, W >> (i + 2)), Math.max(2, H >> (i + 2))));
   }
   private sized = "";
@@ -520,7 +430,8 @@ export class Stage {
     const hold = 0.0035 * (1 - frame.enter);
     camera.quaternion.multiply(this.shake.setFromEuler(this.drift.set(Math.sin(frame.time * 0.71) * hold, Math.sin(frame.time * 0.53 + 2) * hold, Math.sin(frame.time * 0.37) * hold * 1.4)));
     const [x, y] = set.shift(frame, s);
-    this.aim(camera, frame, -x * frame.w, y * frame.h);
+    camera.setViewOffset(frame.w, frame.h, -x * frame.w, y * frame.h, frame.w, frame.h);
+    camera.updateMatrixWorld();
     // Two acts on screen take turns with the one shadow map, so both must redraw it.
     const fresh = this.casting !== index;
     this.casting = index;
@@ -529,18 +440,6 @@ export class Stage {
     this.draw(set.scene, camera);
   }
   private casting = -1;
-  /** Points the camera a fraction of a pixel off, by a different amount each frame. */
-  private aim(camera: T.PerspectiveCamera, { w, h }: Frame, x: number, y: number) {
-    camera.setViewOffset(w, h, x, y, w, h);
-    camera.updateMatrixWorld();
-    this.stands.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse);
-    const halton = (base: number) => {
-      let sum = 0;
-      for (let n = (this.frames % 16) + 1, part = 1 / base; n; n = Math.floor(n / base), part /= base) sum += (n % base) * part;
-      return (sum - 0.5) / (this.ratio * this.span);
-    };
-    camera.setViewOffset(w, h, x + halton(2), y + halton(3), w, h);
-  }
   private draw(scene: T.Scene, camera: T.Camera) {
     const sun = scene.userData.sun as T.DirectionalLight;
     if (this.shadow) sun.shadow.map = this.shadow;
@@ -565,14 +464,14 @@ export class Stage {
     set.go = Math.min(1, Math.max(0, (set.lit - HOLD) / LEAVE));
     set.camera.aspect = frame.aspect;
     set.update(0, frame);
-    this.aim(set.camera, frame, 0, 0);
+    set.camera.updateProjectionMatrix();
     this.renderer.setRenderTarget(this.use(this.a));
     this.casting = -1;
     this.renderer.shadowMap.needsUpdate = true;
     this.draw(set.scene, set.camera);
     const cut = Math.max(0, (set.go - 0.3) / 0.7);
     if (cut > 0) this.shoot(0, 0, { ...frame, intro: 0 }, this.b);
-    this.finish({ ...shot, act: 0, cut }, frame, set.camera.userData.focus, 0.005);
+    this.finish({ ...shot, act: 0, cut }, frame);
     if (set.go < 1) return;
     set.dispose();
     this.open = null;
@@ -586,11 +485,10 @@ export class Stage {
     this.frames++;
     const still = !this.open && this.resting > 6;
     // A slower machine shows a resting scene sharp and at half rate, rather than soft and at full rate.
-    if (still && this.held > 24 && this.level < 0.9 && this.frames % 2 && !this.wanted && this.noir === (this.dark ? 1 : 0)) return;
+    if (still && this.resting > 30 && this.level < 0.9 && this.frames % 2 && !this.wanted && this.noir === (this.dark ? 1 : 0)) return;
     this.span = still || this.wanted ? 1 : this.level;
     // Easing goes by the clock, not the frame, so a slow machine settles just as soon.
     const ease = 1 - Math.exp(-delta / 270);
-    this.pull = 1 - Math.exp(-delta / 96);
     this.look.x += (this.pointer.x - this.look.x) * ease;
     this.look.y += (this.pointer.y - this.look.y) * ease;
     // A saved still deserves full resolution, whatever the live picture runs at.
@@ -613,6 +511,7 @@ export class Stage {
     if (this.storm < 0) {
       this.storm = 9 + Math.random() * 8;
       this.flash = weather[shot.act] * 0.55;
+      if (this.dark && this.flash) this.cue("storm");
     }
     this.flash *= Math.exp(-delta / 260);
     if (this.open) this.opener(shot, frame, delta);
@@ -620,8 +519,7 @@ export class Stage {
       this.stars.forEach((star) => star.rotation.set(0, frame.time * 1.6, frame.time * 0.5));
       this.shoot(shot.act, shot.p + shot.cut, frame, this.a);
       if (shot.cut > 0) this.shoot(shot.act + 1, shot.cut - 1, frame, this.b);
-      const main = shot.cut > 0.5 ? shot.act + 1 : shot.act;
-      this.finish(shot, frame, this.sets[main].camera.userData.focus ?? 10, aperture[main]);
+      this.finish(shot, frame);
     }
     // The drawing buffer only survives until this frame ends.
     if (taking) {
@@ -637,20 +535,20 @@ export class Stage {
     if (this.counted < 16) return;
     if (this.slow > 8) {
       this.calm = 0;
-      // The settling pass rebuilds detail over several frames, so a smaller moving picture still reads as sharp.
-      if (this.level > 0.6) this.level = Math.max(0.58, this.level * 0.88);
+      // Detail is the last thing to go: shadows and contact shading give way before resolution drops below four fifths.
+      if (this.level > 0.9) this.level = 0.9;
       else if (!this.lite) {
         this.lite = true;
         this.size();
-      }
+      } else this.level = 0.8;
     } else if (this.slow < 3 && ++this.calm >= 3) {
-      this.level = Math.min(1, this.level * 1.12);
+      this.level = Math.min(1, this.level + 0.1);
       this.calm = 0;
     }
     this.counted = this.slow = 0;
   }
-  /** Cut, bloom, lens and colour: everything after the cameras. */
-  private finish(shot: Shot, frame: Frame, focus: number, blur: number) {
+  /** Cut, bloom and colour: everything after the cameras. */
+  private finish(shot: Shot, frame: Frame) {
     const u = this.cut.uniforms,
       g = this.grade.uniforms,
       swell = shot.cut > 0 ? 1 - Math.abs(2 * shot.cut - 1) : 0;
@@ -662,13 +560,8 @@ export class Stage {
     g.shade.value.fromArray(from[0]).lerp(this.tint[0].fromArray(to[0]), shot.cut);
     g.shine.value.fromArray(from[1]).lerp(this.tint[1].fromArray(to[1]), shot.cut);
     g.rich.value = from[2] + (to[2] - from[2]) * shot.cut;
-    g.speed.value = shot.speed;
     g.time.value = frame.time % 600;
     g.tDepth.value = (shot.cut > 0.5 ? this.b : this.a).depthTexture;
-    // The focus puller takes a moment to find the subject.
-    this.focus += (focus - this.focus) * this.pull;
-    g.focus.value = this.focus;
-    g.blur.value = blur * (1 - swell) ** 2;
     const flicker = this.noir > 0 && this.noir < 1 && this.dark ? (Math.sin(this.noir * 19) > -0.2 ? 1 : 0.35) : 1;
     g.noir.value = this.open ? 0 : this.noir * flicker;
     g.torch.value.set(this.look.x / 2, this.look.y / 2);
@@ -697,22 +590,6 @@ export class Stage {
       this.pass(this.up, this.halo[i - 1]);
     }
     this.renderer.autoClear = true;
-    if (g.blur.value > 0) {
-      const k = this.lens.uniforms,
-        m = this.lensSoft.uniforms;
-      k.tDiffuse.value = source.texture;
-      k.tDepth.value = g.tDepth.value;
-      k.span.value = m.span.value = this.span;
-      k.focus.value = this.focus;
-      k.blur.value = g.blur.value;
-      k.aspect.value = frame.aspect;
-      k.seed.value = this.frames % 16;
-      this.pass(this.lens, this.use(this.soft[0]));
-      m.map.value = this.soft[0].texture;
-      m.hop.value.set(1 / (this.soft[0].width * this.span), 1 / (this.soft[0].height * this.span));
-      this.pass(this.lensSoft, this.use(this.soft[1]));
-      g.tSoft.value = this.soft[1].texture;
-    }
     const shaded = !this.lite && swell < 0.5 && !this.open;
     if (shaded) {
       const k = this.contact.uniforms;
@@ -727,29 +604,7 @@ export class Stage {
     g.tGlow.value = this.halo[0].texture;
     g.tContact.value = this.creases.texture;
     g.pixel.value.set(1 / (source.width * this.span), 1 / (source.height * this.span));
-    this.pass(this.grade, this.use(this.graded));
-    // During a cut two cameras share the frame, so nothing is carried over.
-    const k = this.settle.uniforms,
-      p = this.print.uniforms,
-      stage = this.open ? -1 : shot.cut > 0 ? -2 : shot.act,
-      kept = stage > -2 && stage === this.stage;
-    this.held = kept ? this.held + 1 : 0;
-    this.stage = stage;
-    this.past.reverse();
-    k.now.value = this.graded.texture;
-    k.past.value = this.past[1].texture;
-    k.tDepth.value = seen.depthTexture;
-    k.span.value = this.span;
-    k.pixel.value.copy(g.pixel.value);
-    k.fresh.value = kept ? Math.max(0.1, 1 / (this.held + 1)) : 1;
-    k.back.value.copy(this.stands).invert().premultiply(this.stood);
-    this.stood.copy(this.stands);
-    this.pass(this.settle, this.past[0]);
-    p.map.value = this.past[0].texture;
-    p.pixel.value.set(1 / this.past[0].width, 1 / this.past[0].height);
-    p.time.value = g.time.value;
-    p.noir.value = g.noir.value;
-    this.pass(this.print, null);
+    this.pass(this.grade, null);
   }
   /** Hands the next finished frame to `use`. */
   still(use: (canvas: HTMLCanvasElement) => void) {
@@ -796,8 +651,8 @@ export class Stage {
     this.b.depthTexture?.dispose();
     this.a.dispose();
     this.b.dispose();
-    for (const t of [this.both, this.creases, this.graded, ...this.soft, ...this.past, ...this.halo]) t.dispose();
-    for (const m of [this.cut, this.grade, this.down, this.up, this.contact, this.lens, this.lensSoft, this.settle, this.print]) m.dispose();
+    for (const t of [this.both, this.creases, ...this.halo]) t.dispose();
+    for (const m of [this.cut, this.grade, this.down, this.up, this.contact]) m.dispose();
     this.quad.dispose();
     this.renderer.dispose();
     // Textures shared between showings would otherwise keep this whole context, and its memory, alive.
