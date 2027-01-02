@@ -41,6 +41,10 @@ export default function Explore({
         </button>
         <h3>Apps & experiences</h3>
         <div className="launchGrid">
+          <button onClick={() => s.watch()}>
+            <Icon name="play" />
+            Watch the film
+          </button>
           <button onClick={s.replay}>
             <Icon name="reset" />
             Replay laptop intro

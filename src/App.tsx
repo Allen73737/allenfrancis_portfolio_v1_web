@@ -2,7 +2,8 @@ import { useState, useCallback, useRef, useEffect, type CSSProperties } from "re
 import Film from "./film/Film";
 import Explore from "./Explore";
 import Opening, { Mark } from "./Opening";
-import Wallpaper from "./Wallpaper";
+import Poster from "./Poster";
+import Wallpaper, { podium } from "./Wallpaper";
 import WindowFrame from "./Frame";
 import Story, { Arcade } from "./Tour";
 import { System, ControlCenter, MobileHome, Widgets, LockScreen, Spotlight, Dock } from "./System";
@@ -35,9 +36,10 @@ const projectURL = () =>
     (p) =>
       p.id === new URLSearchParams(location.search).get("project") || location.hash === "#" + p.id,
   );
-const first = (): AppId => {
+/** The window a deep link asks for. Without one the desktop opens bare. */
+const first = (): AppId[] => {
   const id = location.hash.slice(1) as AppId;
-  return projectURL() >= 0 ? "work" : appIds.includes(id) ? id : "welcome";
+  return projectURL() >= 0 ? ["work"] : id !== "film" && appIds.includes(id) ? [id] : [];
 };
 export default function App() {
   const compact = useMedia("(max-width:760px), (max-aspect-ratio:4/5)");
@@ -47,7 +49,7 @@ export default function App() {
   const [dark, theme] = useState(false),
     [intensity, intensify] = useState(70),
     [widgets, update] = useState<string[]>(() =>
-      phone ? ["Kerala time", "Featured work", "Contact", "Education"] : ["Kerala time", "Featured work", "Education"],
+      phone ? ["Kerala time", "Featured work", "Contact", "Education"] : [],
     ),
     [bonus, unlock] = useState(false);
   const [layer, show] = useState(""),
@@ -56,7 +58,9 @@ export default function App() {
   const logo = useRef(0);
   const [boot, setBoot] = useState(true);
   // Deep links such as #smridge open the desktop directly.
-  const [film, setFilm] = useState(() => !location.hash && projectURL() < 0);
+  // Otherwise the film plays first, from this scene.
+  const [scene, setScene] = useState<number | null>(() => (first().length || projectURL() >= 0 ? null : 0));
+  const [leaving, leave] = useState(false);
   const [noir, setNoir] = useState(() => {
     const asked = new URLSearchParams(location.search).get("cut");
     try {
@@ -69,9 +73,7 @@ export default function App() {
     setBoot(false);
     show("lock");
   }, []);
-  const [stack, setStack] = useState<AppId[]>(() =>
-    phone && !location.hash && projectURL() < 0 ? [] : [first()],
-  );
+  const [stack, setStack] = useState<AppId[]>(first);
   const [minimized, min] = useState<AppId[]>([]);
   const [maximized, max] = useState<AppId[]>([]);
   const [menu, setMenu] = useState(""),
@@ -104,6 +106,7 @@ export default function App() {
   const tour = () => open("story"),
     game = () => open("game");
   const launch: Launch = (id, index, tab = 0) => {
+    if (id === "film") return watch();
     dismiss();
     document
       .querySelector(`[data-frame="${id}"]`)
@@ -148,16 +151,24 @@ export default function App() {
     dismiss();
     setBoot(true);
   }
-  function watch() {
+  /** Straight from the desktop into the film, at any scene. The lights go down first. */
+  function watch(act = 0) {
     dismiss();
-    setBoot(true);
-    setFilm(true);
+    leave(true);
+    setTimeout(
+      () => {
+        leave(false);
+        setBoot(true);
+        setScene(act);
+      },
+      reduced ? 0 : 520,
+    );
   }
   useEffect(() => {
     if (boot) return;
     const url = new URL(location.href);
     url.searchParams.delete("project");
-    url.hash = front === "work" ? projects[project].id : front && front !== "welcome" ? front : "";
+    url.hash = front === "work" ? projects[project].id : front ?? "";
     history.replaceState(null, "", url);
   }, [front, project, boot]);
   useEffect(() => {
@@ -184,11 +195,10 @@ export default function App() {
   }, [front, menu, search, boot, layer, reduced]);
   const menuOptions: Record<string, [string, () => void][]> = {
     AllenOS: [
-      ["Watch the film", watch],
+      ["Watch the film", () => watch()],
       ["Inside my world", tour],
       ["Lock screen", () => open("lock")],
       ["Hidden arcade", game],
-      ["Welcome", () => launch("welcome")],
       ["Settings", () => launch("settings")],
       ["Replay intro", replay],
     ],
@@ -254,9 +264,10 @@ export default function App() {
       )}
     </div>
   );
-  if (film)
+  if (scene !== null)
     return (
       <Film
+        start={scene}
         reduced={reduced}
         toggle={toggle}
         noir={noir}
@@ -270,11 +281,11 @@ export default function App() {
         }}
         reward={() => {
           unlock(true);
-          setWall(4);
+          setWall(podium);
         }}
         enter={(app, index, tab) => {
           scrollTo(0, 0);
-          setFilm(false);
+          setScene(null);
           setBoot(false);
           // The desktop keeps the mood of the cut you watched.
           theme(noir);
@@ -309,9 +320,10 @@ export default function App() {
             prev.includes(name) ? prev.filter((w) => w !== name) : [...prev, name],
           ),
         bonus,
+        watch,
         unlock: () => {
           unlock(true);
-          setWall(4);
+          setWall(podium);
         },
         game,
       }}
@@ -330,7 +342,7 @@ export default function App() {
             );
           }
         }}
-        className={`os ${simulate && !compact ? "simulator" : ""} ${phone ? "phone" : ""} ${dark ? "night" : ""} ${overview ? "overview" : ""} ${front ? "opened" : ""} ${reduced ? "still" : ""}`}
+        className={`os ${simulate && !compact ? "simulator" : ""} ${phone ? "phone" : ""} ${dark ? "night" : ""} ${overview ? "overview" : ""} ${front ? "opened" : ""} ${reduced ? "still" : ""} ${leaving ? "lightsDown" : ""}`}
         onPointerDown={(e) => {
           if (!(e.target as Element).closest(".menuSlot")) setMenu("");
         }}
@@ -342,7 +354,7 @@ export default function App() {
               className="exitPhone"
               onClick={() => {
                 setSimulate(false);
-                launch("welcome");
+                home();
               }}
             >
               <Icon name="left" />
@@ -353,6 +365,10 @@ export default function App() {
             <nav aria-label="System">
               {menuItem("AllenOS")}
               {!phone && names.map(menuItem)}
+              <button className="playFilm" onClick={() => watch()}>
+                <Icon name="play" size={16} />
+                Watch the film
+              </button>
               <button className="exploreOS" onClick={explore}>
                 {phone ? "Explore" : "Explore AllenOS"}
               </button>
@@ -393,12 +409,7 @@ export default function App() {
             <MobileHome launch={launch} />
           ) : (
             <>
-              {!front && !overview && (
-                <div className="deskName">
-                  <p>Allen Francis</p>
-                  <span>Press a key below to open something.</span>
-                </div>
-              )}
+              <Poster launch={launch} behind={!!front || overview} />
               <Widgets launch={launch} />
             </>
           )}

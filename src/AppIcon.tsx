@@ -2,7 +2,7 @@ import type { ReactNode } from "react";
 import type { AppId } from "./Apps";
 // Every app is a key on the same board, with one plain symbol printed on it.
 const marks: Record<AppId | "github" | "linkedin", ReactNode> = {
-  welcome: <path d="M22 22v7m20-7v7M19 39q13 14 26 0" />,
+  film: <path fill="currentColor" d="M23 15v34l27-17z" />,
   work: <path d="M13 21a3 3 0 0 1 3-3h10l5 6h17a3 3 0 0 1 3 3v18a3 3 0 0 1-3 3H16a3 3 0 0 1-3-3zM13 31h38" />,
   about: <path d="M32 32a9 9 0 1 0 0-18 9 9 0 0 0 0 18ZM15 50c2-15 32-15 34 0" />,
   journey: <path d="M17 50V14M17 17h28l-7 9 7 9H17" />,

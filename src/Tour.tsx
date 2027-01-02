@@ -9,7 +9,7 @@ import { apps, Contact, type AppId, type Launch } from "./Apps";
 
 const chapters: { app: AppId; label: string; title: string; text: string }[] = [
   {
-    app: "welcome",
+    app: "about",
     label: "Hello",
     title: "Inside my world.",
     text: "I’m Allen Francis, a computer science student in Kerala. Let me show you what I’ve been building, from fridge sensors to hiring tools.",
@@ -150,7 +150,7 @@ export default function Story({ launch, close }: { launch: Launch; close: () => 
                         alt=""
                       />
                     ) : i === 0 ? (
-                      <img src={`${import.meta.env.BASE_URL}pal.webp`} alt="" />
+                      <img src={`${import.meta.env.BASE_URL}robot.webp`} alt="" />
                     ) : (
                       <div className="tourArt">
                         <AppIcon name={app} />

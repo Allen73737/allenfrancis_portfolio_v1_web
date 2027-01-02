@@ -10,6 +10,7 @@ import {
 import { apps, type AppId, type Launch } from "./Apps";
 import Wallpaper, { wallImage, wallpapers } from "./Wallpaper";
 import { AppIcon, ControlIcon } from "./AppIcon";
+import { Strip } from "./Poster";
 import { Icon } from "./ui";
 import { profile, projects } from "./content";
 import { motion, useMotionValue, useSpring, useTransform, type MotionValue } from "motion/react";
@@ -25,6 +26,7 @@ export interface Controls {
   tour: () => void;
   lock: () => void;
   replay: () => void;
+  watch: (act?: number) => void;
   overview: () => void;
   home: () => void;
   search: () => void;
@@ -125,7 +127,7 @@ export function ControlCenter({ launch }: { launch: Launch }) {
         />
       </label>
       <div className="miniWalls">
-        {wallpapers.slice(0, s.bonus ? 5 : 4).map((w, i) => (
+        {wallpapers.slice(0, s.bonus ? 6 : 5).map((w, i) => (
           <button
             aria-label={w}
             aria-pressed={s.wall === i}
@@ -164,7 +166,7 @@ export function LockScreen({ launch, close }: { launch: Launch; close: () => voi
           <time>{time.toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" })}</time>
         </div>
         <div>
-          <img src={`${import.meta.env.BASE_URL}pal.webp`} alt="" />
+          <img src={`${import.meta.env.BASE_URL}robot.webp`} alt="" />
           <h2>Allen Francis</h2>
           <button autoFocus onClick={close}>
             Unlock desktop <Icon name="right" />
@@ -196,7 +198,13 @@ export function Spotlight({ launch, close }: { launch: Launch; close: () => void
   type Result = { id: AppId; name: string; description: string; run: () => void; photo?: number };
   const options: Result[] = [
     {
-      id: "welcome",
+      id: "film",
+      name: "Watch the film",
+      description: "Nine scenes in 3D · day and thriller cuts",
+      run: () => s.watch(),
+    },
+    {
+      id: "journey",
       name: "Play my story",
       description: "Eight chapters · guided tour",
       run: s.tour,
@@ -227,7 +235,7 @@ export function Spotlight({ launch, close }: { launch: Launch; close: () => void
       description: "Customize your desktop",
       run: () => launch("settings"),
     },
-    ...ids().map((id) => ({
+    ...ids().filter((id) => id !== "film").map((id) => ({
       id,
       name: apps[id],
       description:
@@ -249,10 +257,10 @@ export function Spotlight({ launch, close }: { launch: Launch; close: () => void
       .every((q) => (r.name + " " + r.description + " " + r.id).toLowerCase().includes(q)),
   );
   const selected = results[active];
-  useEffect(
-    () => list.current?.querySelector(".chosen")?.scrollIntoView({ block: "nearest" }),
-    [active, query],
-  );
+  // Braces matter: newer browsers return a promise here, and React would take it for a clean-up.
+  useEffect(() => {
+    list.current?.querySelector(".chosen")?.scrollIntoView({ block: "nearest" });
+  }, [active, query]);
   return (
     <Modal name="Desktop search" className="searchBox" close={close}>
       <div>
@@ -387,9 +395,9 @@ export function Dock({ launch, stack }: { launch: Launch; stack: AppId[] }) {
   const s = useSystem(),
     mouse = useMotionValue(-500);
   const names: Array<AppId | "github" | "linkedin"> = s.phone
-    ? ["welcome", "work", "contact", "settings"]
+    ? ["film", "work", "contact", "settings"]
     : [
-        "welcome",
+        "film",
         "work",
         "about",
         "journey",
@@ -525,11 +533,16 @@ export function MobileHome({ launch }: { launch: Launch }) {
         onScroll={(e) => set(Math.round(e.currentTarget.scrollLeft / e.currentTarget.clientWidth))}
       >
         <section>
-          <button className="phoneHero" onClick={s.tour}>
-            <img src={`${import.meta.env.BASE_URL}pal.webp`} alt="" />
+          <button className="phoneHero" onClick={() => s.watch()}>
             <b>Allen Francis</b>
-            <span>Play my story →</span>
+            <img src={`${import.meta.env.BASE_URL}robot.webp`} alt="" />
+            <span>
+              <Icon name="play" size={17} /> Watch the film
+            </span>
           </button>
+          <div className="phoneStrip">
+            <Strip />
+          </div>
           <nav>
             {ids().map((id) => (
               <button key={id} onClick={() => launch(id)}>

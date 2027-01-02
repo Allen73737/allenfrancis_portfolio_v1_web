@@ -8,7 +8,7 @@ import { Icon } from "./ui";
 import { AppIcon } from "./AppIcon";
 
 export const apps = {
-  welcome: "Welcome",
+  film: "The Film",
   work: "Projects",
   about: "About Me",
   journey: "Journey",
@@ -53,60 +53,6 @@ const entries = [
   ["2023", "Class XII · CBSE", "Carmel CMI Public School, Vazhakulam · 85.4%"],
   ["2021", "Class X · CBSE", "Holy Trinity School, Palakkad · 91.6%"],
 ];
-function Welcome({ launch }: { launch: Launch }) {
-  const s = useSystem(),
-    face = useRef<HTMLDivElement>(null);
-  useEffect(() => {
-    if (s.reduced) return;
-    function gaze(e: PointerEvent) {
-      const el = face.current;
-      if (!el) return;
-      const r = el.getBoundingClientRect();
-      const x = Math.tanh((e.clientX - r.left - r.width / 2) / 280),
-        y = Math.tanh((e.clientY - r.top - r.height * 0.4) / 220);
-      el.style.transform = `rotateY(${x * 11}deg) rotateX(${-y * 8}deg)`;
-      el.style.setProperty("--look", `${x * 50}% ${y * 18}%`);
-    }
-    window.addEventListener("pointermove", gaze);
-    return () => window.removeEventListener("pointermove", gaze);
-  }, [s.reduced]);
-  return (
-    <div className="helloCard">
-      <div className="helloText">
-        <h1>
-          Allen
-          <br />
-          Francis
-        </h1>
-        <p>Computer science student in Kerala. I build full-stack applications and AI tools, and I’m looking for my first full-time role.</p>
-        <div className="bioLinks">
-          <button className="primary" onClick={() => launch("resume")}>
-            Read my résumé <Icon name="right" size={17} />
-          </button>
-          <button className="plain" onClick={s.tour}>
-            <Icon name="play" size={18} /> Play my story
-          </button>
-        </div>
-      </div>
-      <button className="pal" title="Meet Allen" aria-label="Open About Me" onClick={() => launch("about")}>
-        <div className="face" ref={face}>
-          <img src={`${import.meta.env.BASE_URL}pal.webp`} alt="A smiling computer wearing headphones" draggable="false" />
-          <i />
-          <i />
-        </div>
-      </button>
-      <nav className="helloWork" aria-label="Projects">
-        {projects.map((p, i) => (
-          <button key={p.id} onClick={() => launch("work", i)}>
-            <img src={`${import.meta.env.BASE_URL}project-${i}.webp`} alt="" draggable="false" />
-            <b>{i === 1 ? "Job Portal" : p.name}</b>
-            <span>{["Fridge sensors and AI recipes", "Hiring for three roles", "Electricity, by appliance"][i]}</span>
-          </button>
-        ))}
-      </nav>
-    </div>
-  );
-}
 function Notes({ launch }: { launch: Launch }) {
   return (
     <div className="reading aboutPage">
@@ -374,8 +320,9 @@ export default function AppContent(props: AppProps) {
   const { id, launch, project, wall, setWall, reduced, toggle, replay } = props;
   const system = useSystem();
   switch (id) {
-    case "welcome":
-      return <Welcome launch={launch} />;
+    // Opens the film itself, never a window.
+    case "film":
+      return null;
     case "work":
       return <ProjectReader key={project} tab={props.projectTab} index={project} launch={launch} />;
     case "about":
@@ -410,7 +357,7 @@ export default function AppContent(props: AppProps) {
           </button>
           <h3>Wallpaper</h3>
           <div className="wallOptions">
-            {wallpapers.slice(0, system.bonus ? 5 : 4).map((name, i) => (
+            {wallpapers.slice(0, system.bonus ? 6 : 5).map((name, i) => (
               <button aria-pressed={wall === i} key={name} onClick={() => setWall(i)}>
                 <i className="wall" style={{ backgroundImage: `url(${wallImage(i, system.dark)})` }} />
                 {name}
@@ -439,6 +386,11 @@ export default function AppContent(props: AppProps) {
           <p>
             Open Projects to try a design decision in each case study. Explore Journey for my
             internship and education, or run <b>skills</b> in Terminal to see my stack.
+          </p>
+          <h3>Watch the film</h3>
+          <p>
+            The orange key plays the film from the start. On the desktop, click any frame of the strip to
+            go straight to that scene. Skip to desktop brings you back here.
           </p>
           <h3>Get around</h3>
           <p>
