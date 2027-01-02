@@ -276,7 +276,7 @@ function fuse(node: T.Object3D, deep = false, keep: T.Object3D[] = []) {
 /** Turns shadows on for a finished set; `floor` adds an invisible ground that only catches them. */
 function shadows(scene: T.Scene, key: T.DirectionalLight, reach: number, floor?: number, parent: T.Object3D = scene) {
   key.castShadow = true;
-  key.shadow.mapSize.set(1024, 1024);
+  key.shadow.mapSize.set(2048, 2048);
   Object.assign(key.shadow.camera, { left: -reach, right: reach, top: reach, bottom: -reach, near: 0.5, far: 60 });
   key.shadow.bias = -0.0006;
   key.shadow.normalBias = 0.03;
@@ -301,7 +301,7 @@ export function conform(scene: T.Scene) {
   scene.traverse((o) => (o instanceof T.DirectionalLight ? suns.push(o) : o instanceof T.PointLight && bulbs++));
   const sun = suns.find((l) => l.castShadow) ?? suns[0];
   sun.castShadow = true;
-  sun.shadow.mapSize.set(1024, 1024);
+  sun.shadow.mapSize.set(2048, 2048);
   scene.userData.sun = sun;
   scene.traverse((o) => {
     if (o instanceof T.Mesh) for (const m of [o.material].flat() as T.Material[]) m.forceSinglePass = true;
@@ -316,7 +316,7 @@ export function beam(from: T.Vector3, to: T.Vector3, near: number, far: number, 
     uniforms: { color: { value: new T.Color(color) }, power: { value: power } },
     vertexShader: `varying float v; varying vec3 n,e; void main(){ v=uv.y; vec4 p=modelViewMatrix*vec4(position,1.); n=normalize(normalMatrix*normal); e=normalize(-p.xyz); gl_Position=projectionMatrix*p; }`,
     fragmentShader: `varying float v; varying vec3 n,e; uniform vec3 color; uniform float power;
-void main(){ float rim=pow(abs(dot(normalize(n),normalize(e))),2.2); gl_FragColor=vec4(color*power*rim*v*v,1.); }`,
+void main(){ float rim=pow(abs(dot(normalize(n),normalize(e))),2.2); gl_FragColor=vec4(color*power*rim*v*v*smoothstep(1.,.72,v),1.); }`,
   });
   const mesh = new T.Mesh(new T.CylinderGeometry(near, far, length, 32, 1, true), material);
   mesh.position.copy(from).lerp(to, 0.5);
@@ -688,14 +688,14 @@ function dressed(from: T.BufferGeometry, parts: [string, number][], tint: Record
         const joint = SKELETON[from.attributes.skinIndex.getX(at)][0],
           y = from.attributes.position.getY(at);
         if (/leg|shin|foot|hips/.test(joint)) { paint.setXYZ(at, 0.012, 0.014, 0.03); continue; }
-        if (/arm|fore/.test(joint) && y > 0.92) { c.set(tint.sleeve); paint.setXYZ(at, c.r, c.g, c.b); c.set(tint[name] ?? "#ffffff"); continue; }
+        if ((/arm|fore/.test(joint) && y > 0.92) || (joint === "torso" && name === "skin" && (y < 1.4 || (y < 1.5 && Math.abs(from.attributes.position.getZ(at)) > 0.085)))) { c.set(tint.sleeve); paint.setXYZ(at, c.r, c.g, c.b); c.set(tint[name] ?? "#ffffff"); continue; }
       }
       paint.setXYZ(at, paint.getX(at) * c.r, paint.getY(at) * c.g, paint.getZ(at) * c.b);
     }
   }
   return g;
 }
-function makeRunner(shirt: string, shoe: string = ORANGE, tone = "#a5694a", office = false) {
+function makeRunner(shirt: string, shoe: string = ORANGE, tone = "#a5694a", office = false, hair = "#120d0b") {
   const { flesh, cloth, parts, joints } = human(),
     group = new T.Group(),
     size = 1.14;
@@ -712,7 +712,7 @@ function makeRunner(shirt: string, shoe: string = ORANGE, tone = "#a5694a", offi
     kit = surface(new T.MeshStandardMaterial({ vertexColors: true, roughness: 0.72, side: T.DoubleSide }), "weave", 0.6, 22);
   const dark = office ? new T.Color(0.012, 0.014, 0.03) : new T.Color(shirt).multiplyScalar(0.42);
   for (const [geometry, material] of [
-    [dressed(flesh, parts[0], { skin: tone, hair: "#120d0b", shoe, sleeve: shirt }, office), skin],
+    [dressed(flesh, parts[0], { skin: tone, hair, shoe, sleeve: shirt }, office), skin],
     [dressed(cloth, parts[1], { shirt, shorts: dark }), kit],
   ] as const) {
     const mesh = new T.SkinnedMesh(geometry, material);
@@ -1899,7 +1899,7 @@ void main(){ vec2 q=(vUv-vec2(.5,.5))*vec2(420.,130.); float h=clamp(q.y/48.,0.,
     return s;
   });
   const team = ["#1252ff", "#f3ecdf", "#4b2bd6", "#08154d"].map((c, i) => {
-    const r = makeRunner(c, [ORANGE, "#f2f4f7", "#f2f4f7", ORANGE][i], ["#a5694a", "#7d4c35", "#b87a58", "#8f5a40"][i]),
+    const r = makeRunner(c, [ORANGE, "#f2f4f7", "#f2f4f7", ORANGE][i], ["#f3c9ad", "#efc0a2", "#f6d2ba", "#ecbb9b"][i], false, ["#3a2416", "#8a5f33", "#24160e", "#5b3a20"][i]),
       shadow = shade(1.9, 0.6);
     shadow.position.y = 0.03;
     r.group.add(shadow);
