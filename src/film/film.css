@@ -512,6 +512,9 @@ html.filming body {
   color: var(--ink);
   transition: color 0.4s;
 }
+.film[data-tone="dark"] .relayLine span {
+  text-shadow: 0 0 10px #050a24, 0 1px 3px #050a24;
+}
 .relayLine::before {
   content: "";
   position: absolute;
@@ -527,7 +530,7 @@ html.filming body {
   text-align: left;
 }
 .relayLine span {
-  opacity: 0.72;
+  opacity: 0.86;
   transition: opacity 0.25s;
 }
 .relayLine :is(button:hover, [aria-current]) span {

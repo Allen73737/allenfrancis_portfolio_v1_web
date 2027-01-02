@@ -14,7 +14,7 @@ type Enter = (app?: AppId, project?: number, tab?: number) => void;
 type Fx = "rise" | "depth" | "flip" | "slide" | "stretch";
 
 // Length in screens, and whether the copy sits on a light or dark picture.
-const acts = [
+export const acts = [
   { id: "wake", name: "Power on", length: 4, tone: "dark" },
   { id: "hello", name: "Hello", length: 3.4, tone: "light" },
   { id: "line", name: "Journey", length: 5, tone: "dark" },
@@ -164,6 +164,8 @@ const relay = [
 ];
 
 type Props = {
+  /** The scene to open on. */
+  start?: number;
   enter: Enter;
   reduced: boolean;
   toggle: () => void;
@@ -172,7 +174,7 @@ type Props = {
   noir: boolean;
   setNoir: (on: boolean) => void;
 };
-export default function Film({ enter, reduced, toggle, reward, noir, setNoir }: Props) {
+export default function Film({ start = 0, enter, reduced, toggle, reward, noir, setNoir }: Props) {
   const root = useRef<HTMLDivElement>(null),
     canvas = useRef<HTMLCanvasElement>(null),
     leaving = useRef(0),
@@ -181,6 +183,7 @@ export default function Film({ enter, reduced, toggle, reward, noir, setNoir }: 
     shoot = useRef<() => void>(() => {}),
     catchSpark = useRef<(i: number) => void>(() => {}),
     skip = useRef<() => void>(() => {}),
+    opening = useRef(start),
     cutTo = useRef(noir);
   const [begun, begin] = useState(false),
     [current, setCurrent] = useState(0),
@@ -223,6 +226,7 @@ export default function Film({ enter, reduced, toggle, reward, noir, setNoir }: 
       sections = [...film.querySelectorAll<HTMLElement>(".act")];
     if (reduced) {
       jump.current = (i) => sections[i].scrollIntoView();
+      if (opening.current) jump.current(opening.current);
       const watch = new IntersectionObserver(
         (entries) => entries.forEach((e) => e.isIntersecting && setCurrent(sections.indexOf(e.target as HTMLElement))),
         { rootMargin: "-50% 0px" },
@@ -282,6 +286,11 @@ export default function Film({ enter, reduced, toggle, reward, noir, setNoir }: 
       if (held === !!film.dataset.ready) {
         held = !held;
         lenis[held ? "stop" : "start"]();
+        if (!held && opening.current) {
+          const i = opening.current;
+          opening.current = 0;
+          lenis.scrollTo(tops[i] + spans[i] * 0.1, { immediate: true, force: true });
+        }
       }
       if (film.dataset.ready) intro = Math.min(1, intro + delta / 1900);
       reels.forEach((reel, i) => {
@@ -447,7 +456,9 @@ export default function Film({ enter, reduced, toggle, reward, noir, setNoir }: 
           stage = next;
           film.dataset.scene = "weld";
           skip.current = () => next.skip();
-          await next.rest(() => !dead);
+          // Coming from AllenOS, the visitor already chose a scene: go there as soon as it is built.
+          if (opening.current) next.skip();
+          await next.rest(() => !dead, opening.current);
         } catch (error) {
           console.error(error);
           if (!dead) fail(true);

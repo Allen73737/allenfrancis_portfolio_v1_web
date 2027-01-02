@@ -376,7 +376,7 @@ export class Stage {
     this.renderer.setRenderTarget(null);
     return Promise.race([compiled, new Promise((done) => setTimeout(done, 5000))]);
   }
-  async rest(alive: () => boolean) {
+  async rest(alive: () => boolean, first = 0) {
     const breathe = () => new Promise((done) => requestAnimationFrame(() => setTimeout(done, 24)));
     let built = 0;
     const points = new T.Shape();
@@ -385,12 +385,17 @@ export class Stage {
         a = (i / 8) * Math.PI * 2;
       points[i ? "lineTo" : "moveTo"](Math.cos(a) * r, Math.sin(a) * r);
     }
-    for (const make of worlds) {
+    // The laptop opens every showing. After it comes the act being played, then whatever is missing around it.
+    const waiting = worlds.map((_, i) => i);
+    while (waiting.length) {
       await breathe();
       // Past the opening, build only while the visitor is reading, unless they are about to need it.
-      while (built >= FIRST && alive() && !this.open && !(this.resting > 12 || this.at >= built - 1)) await breathe();
+      const missing = () => [this.at, this.at + 1].find((act) => act < 8 && !this.sets[act]);
+      while (built >= FIRST && alive() && !this.open && !(this.resting > 12 || missing() !== undefined)) await breathe();
       if (!alive()) return;
-      const made = await make();
+      const wanted = built === 1 && first < 8 ? first : missing(),
+        at = Math.max(0, built ? waiting.indexOf(wanted ?? -1) : 0);
+      const made = await worlds[waiting.splice(at, 1)[0]]();
       if (!alive()) return;
       for (const [act, set] of made) {
         this.sets[act] = set;
@@ -795,5 +800,7 @@ export class Stage {
     for (const m of [this.cut, this.grade, this.down, this.up, this.contact, this.lens, this.lensSoft, this.settle, this.print]) m.dispose();
     this.quad.dispose();
     this.renderer.dispose();
+    // Textures shared between showings would otherwise keep this whole context, and its memory, alive.
+    this.renderer.forceContextLoss();
   }
 }
