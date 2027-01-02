@@ -1,4 +1,4 @@
-import { useState, useCallback, useRef, useEffect, type CSSProperties } from "react";
+import { useState, useCallback, useRef, useEffect, useSyncExternalStore, type CSSProperties } from "react";
 import Film from "./film/Film";
 import Explore from "./Explore";
 import Opening, { Mark } from "./Opening";
@@ -10,6 +10,7 @@ import { System, ControlCenter, MobileHome, Widgets, LockScreen, Spotlight, Dock
 import { apps, type AppId, type Launch } from "./Apps";
 import { AppIcon, ControlIcon } from "./AppIcon";
 import { projects } from "./content";
+import { ambience, onSound, play, setSound, soundOn } from "./sound";
 import { Icon, useMedia } from "./ui";
 
 const appIds = Object.keys(apps) as AppId[];
@@ -41,6 +42,16 @@ const first = (): AppId[] => {
   const id = location.hash.slice(1) as AppId;
   return projectURL() >= 0 ? ["work"] : id !== "film" && appIds.includes(id) ? [id] : [];
 };
+/** Calls back after `value` changes, but not on the first showing. */
+function useHeard<V>(value: V, tell: (was: V) => void) {
+  const was = useRef(value);
+  useEffect(() => {
+    if (was.current === value) return;
+    const before = was.current;
+    was.current = value;
+    tell(before);
+  }, [value]);
+}
 export default function App() {
   const compact = useMedia("(max-width:760px), (max-aspect-ratio:4/5)");
   const [simulate, setSimulate] = useState(false),
@@ -52,6 +63,7 @@ export default function App() {
       phone ? ["Kerala time", "Featured work", "Contact", "Education"] : [],
     ),
     [bonus, unlock] = useState(false);
+  const audible = useSyncExternalStore(onSound, soundOn);
   const [layer, show] = useState(""),
     overview = layer === "overview";
   const saved = useRef(new Map<AppId, {}>());
@@ -164,6 +176,24 @@ export default function App() {
       reduced ? 0 : 520,
     );
   }
+  // The desktop has its own quiet air, and every window, switch and menu answers with a sound.
+  useEffect(() => {
+    if (scene === null) ambience(dark ? { night: 0.35 } : { birds: 0.14 }, 1.4);
+  }, [scene, dark]);
+  const showing = stack.length - minimized.length;
+  useHeard(showing, (was) => (showing > was ? play("air", { gain: 0.5, rate: 1.15 }) : play("swish", { gain: 0.7, rate: 0.75 })));
+  useHeard(maximized.length, () => play("swish", { gain: 0.45, rate: 1.1 }));
+  useHeard(dark, () => play("lamp", { gain: 1 }));
+  useHeard(layer, () => layer && play(layer === "lock" ? "strike" : "air", { gain: 0.45, rate: 1.3 }));
+  useHeard(search || menu, () => (search || menu) && play("swish", { gain: 0.35, rate: 1.4 }));
+  useHeard(wall, () => play("page", { gain: 0.7 }));
+  useHeard(bonus, () => play("ding", { gain: 0.6, vary: 0 }));
+  useHeard(leaving, () => leaving && play("whoosh", { gain: 0.8, rate: 0.7 }));
+  useEffect(() => {
+    const press = (e: MouseEvent) => (e.target as Element).closest?.("a, button, summary, [role=button]") && play("click", { gain: 0.6, vary: 0.1 });
+    document.addEventListener("click", press, true);
+    return () => document.removeEventListener("click", press, true);
+  }, []);
   useEffect(() => {
     if (boot) return;
     const url = new URL(location.href);
@@ -389,6 +419,10 @@ export default function App() {
               >
                 <Icon name="core" />
                 <span>Mission Control</span>
+              </button>
+              <button aria-label="Sound" title={audible ? "Sound on" : "Sound off"} aria-pressed={audible} onClick={() => setSound(!audible)}>
+                <Icon name={audible ? "sound" : "mute"} />
+                <span>Sound {audible ? "on" : "off"}</span>
               </button>
               <div className="menuSlot">
                 <button

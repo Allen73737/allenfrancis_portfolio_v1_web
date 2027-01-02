@@ -5,7 +5,7 @@ export const mono = 'font-mono text-xs font-medium uppercase tracking-[.10em]'
 export const lightButton = 'inline-flex min-h-11 items-center justify-center gap-2.5 rounded-full border border-violet/28 px-4 text-sm font-semibold text-violet hover:bg-violet/8'
 export const darkButton = 'inline-flex min-h-11 items-center justify-center gap-2.5 rounded-full border border-lilac/33 px-4 text-sm font-semibold text-frost hover:bg-white/8'
 
-export function Icon({ name, size = 18 }: { name: 'right' | 'left' | 'down' | 'external' | 'core' | 'motion' | 'close' | 'play' | 'pause' | 'step' | 'reset' | 'copy' | 'minus' | 'square' | 'restore'; size?: number }) {
+export function Icon({ name, size = 18 }: { name: 'right' | 'left' | 'down' | 'external' | 'core' | 'motion' | 'close' | 'play' | 'pause' | 'step' | 'reset' | 'copy' | 'minus' | 'square' | 'restore' | 'sound' | 'mute'; size?: number }) {
   const paths = {
     right: 'M4 12h15m-6-6 6 6-6 6',
     left: 'M20 12H5m6-6-6 6 6 6',
@@ -22,6 +22,8 @@ export function Icon({ name, size = 18 }: { name: 'right' | 'left' | 'down' | 'e
     minus: 'M6 12h12',
     square: 'M6 6h12v12H6z',
     restore: 'M6 9h9v9H6zM9 9V6h9v9h-3',
+    sound: 'M3 9h4l5-4v14l-5-4H3Zm13 0q3 3 0 6m3-9q6 6 0 12',
+    mute: 'M3 9h4l5-4v14l-5-4H3Zm13 1 5 5m0-5-5 5',
   }
   return <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.65" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d={paths[name]}/></svg>
 }
