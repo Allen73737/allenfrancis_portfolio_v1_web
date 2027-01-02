@@ -1,0 +1,10 @@
+{
+  "description": "An interactive computer science portfolio showcasing student projects, skills, and education, with an algorithm lab for exploring BFS and DFS traversal.",
+  "robots": {
+    "index": false
+  },
+  "accessibility": {
+    "addBypassLinks": false,
+    "ignoreReducedMotion": false
+  }
+}

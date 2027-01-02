@@ -1,0 +1,68 @@
+@import "tailwindcss";
+@font-face {
+  font-family: Inter;
+  src: url("@fontsource-variable/inter/files/inter-latin-wght-normal.woff2");
+  font-weight: 100 900;
+  font-display: swap;
+}
+@font-face {
+  font-family: "Inter Tight";
+  src: url("@fontsource-variable/inter-tight/files/inter-tight-latin-wght-normal.woff2");
+  font-weight: 100 900;
+  font-display: swap;
+}
+@font-face {
+  font-family: "IBM Plex Mono";
+  src: url("@fontsource/ibm-plex-mono/files/ibm-plex-mono-latin-400-normal.woff2");
+  font-display: swap;
+}
+@theme {
+  --font-sans: "Inter", sans-serif;
+  --font-display: "Inter Tight", sans-serif;
+  --font-mono: "IBM Plex Mono", monospace;
+  --color-midnight: #060812;
+  --color-plum: #131523;
+  --color-frost: #f7f8fa;
+  --color-ink: #101113;
+  --color-muted: #505563;
+  --color-lilac: #e1def9;
+  --color-peri: #b5b4ff;
+  --color-violet: #171920;
+  --color-coral: #ffda7c;
+  --accent: #ff571c;
+}
+@layer base {
+  html {
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+    background: var(--color-midnight);
+  }
+
+  body {
+    min-width: 0;
+  }
+  button:not(:disabled),
+  summary {
+    cursor: pointer;
+  }
+  ::selection {
+    background: var(--color-peri);
+    color: var(--color-ink);
+  }
+
+  :where(a, button, input, select, textarea, summary, [role="button"], [role="tab"]):focus-visible {
+    outline: 2px solid currentColor;
+    outline-offset: 2px;
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    *,
+    *::before,
+    *::after {
+      animation-duration: 0.01ms !important;
+      animation-iteration-count: 1 !important;
+      scroll-behavior: auto !important;
+      transition-duration: 0.01ms !important;
+    }
+  }
+}
