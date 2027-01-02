@@ -53,6 +53,10 @@ const missing: [string, RegExp][] = [
   ["Terraform", /\bterraform\b/i], ["CI/CD", /\bci\s*\/\s*cd\b|\bjenkins\b|\bgithub actions\b/i], ["MySQL", /\bmysql\b/i], ["TensorFlow", /\btensorflow\b/i], ["PyTorch", /\bpytorch\b/i],
   ["Kotlin", /\bkotlin\b/i], ["Swift", /\bswift\b/i], ["Ruby", /\bruby\b/i], ["Linux", /\blinux\b/i], ["Microservices", /\bmicro-?services?\b/i],
 ];
+// Not on the one-page résumé, but used in projects on this site.
+const beyond: Record<string, string> = {
+  TypeScript: "NOTtEodo, Detecto, PexVeth and others", "Next.js": "NOTtEodo and LeKnowde", Redis: "Mountaineer Mallu", Go: "LeKnowde", Rust: "PexVeth", Flask: "AquaSentinel", Kotlin: "FS1 X",
+};
 const samples: [string, string][] = [
   ["Backend engineer", "Graduate backend engineer. You will design REST APIs in Java and Spring Boot or Node.js, work with PostgreSQL and MongoDB, handle authentication and role-based access, write unit tests, and ship with Docker and Git in Agile sprints. AWS is a plus."],
   ["Full stack developer", "Junior full stack developer. React on the front, Node.js and Express behind it, MongoDB for data. You care about UI/UX, take part in code reviews and have built real-time features. TypeScript and CI/CD are nice to have."],
@@ -315,9 +319,15 @@ export default function Resume({ launch }: { launch: Launch }) {
                     </li>
                   ))}
                 </ul>
-                {match.lack.length > 0 && (
+                {match.lack.some((n) => beyond[n]) && (
                   <p className="cvLack">
-                    <b>Not on my résumé yet:</b> {match.lack.join(", ")}.
+                    <b>Not on this page, but in my projects:</b>{" "}
+                    {match.lack.filter((n) => beyond[n]).map((n) => `${n} (${beyond[n]})`).join(", ")}.
+                  </p>
+                )}
+                {match.lack.some((n) => !beyond[n]) && (
+                  <p className="cvLack">
+                    <b>Not on my résumé yet:</b> {match.lack.filter((n) => !beyond[n]).join(", ")}.
                   </p>
                 )}
               </>

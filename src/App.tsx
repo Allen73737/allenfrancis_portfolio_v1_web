@@ -1,4 +1,4 @@
-import { useState, useCallback, useRef, useEffect, useSyncExternalStore, type CSSProperties } from "react";
+import { lazy, Suspense, useState, useCallback, useRef, useEffect, useSyncExternalStore, type CSSProperties } from "react";
 import Film from "./film/Film";
 import Explore from "./Explore";
 import Opening, { Mark } from "./Opening";
@@ -34,14 +34,20 @@ function Clock() {
 }
 const projectURL = () =>
   projects.findIndex(
-    (p) =>
-      p.id === new URLSearchParams(location.search).get("project") || location.hash === "#" + p.id,
+    (p) => {
+      // The job portal had another name once; old links still find it.
+      const asked = (new URLSearchParams(location.search).get("project") ?? location.hash.slice(1)).replace("job-portal", "joblerix");
+      return p.id === asked;
+    },
   );
 /** The window a deep link asks for. Without one the desktop opens bare. */
 const first = (): AppId[] => {
   const id = location.hash.slice(1) as AppId;
   return projectURL() >= 0 ? ["work"] : id !== "film" && appIds.includes(id) ? [id] : [];
 };
+/** The CV has a private address. Nothing on the site points to it. */
+const uncut = () => location.hash === "#uncut";
+const Vault = lazy(() => import("./Vault"));
 /** Calls back after `value` changes, but not on the first showing. */
 function useHeard<V>(value: V, tell: (was: V) => void) {
   const was = useRef(value);
@@ -64,14 +70,14 @@ export default function App() {
     ),
     [bonus, unlock] = useState(false);
   const audible = useSyncExternalStore(onSound, soundOn);
-  const [layer, show] = useState(""),
+  const [layer, show] = useState(() => (uncut() ? "vault" : "")),
     overview = layer === "overview";
   const saved = useRef(new Map<AppId, {}>());
   const logo = useRef(0);
-  const [boot, setBoot] = useState(true);
+  const [boot, setBoot] = useState(() => !uncut());
   // Deep links such as #smridge open the desktop directly.
   // Otherwise the film plays first, from this scene.
-  const [scene, setScene] = useState<number | null>(() => (first().length || projectURL() >= 0 ? null : 0));
+  const [scene, setScene] = useState<number | null>(() => (first().length || uncut() ? null : 0));
   const [leaving, leave] = useState(false);
   const [noir, setNoir] = useState(() => {
     const asked = new URLSearchParams(location.search).get("cut");
@@ -90,7 +96,7 @@ export default function App() {
   const [maximized, max] = useState<AppId[]>([]);
   const [menu, setMenu] = useState(""),
     [search, setSearch] = useState(false);
-  const [project, setProject] = useState(() => Math.max(0, projectURL()));
+  const [project, setProject] = useState(projectURL);
   const [wall, setWall] = useState(0);
   const prefers = useMedia("(prefers-reduced-motion: reduce)");
   const [reduce, setReduce] = useState<boolean | null>(null);
@@ -198,12 +204,12 @@ export default function App() {
     if (boot) return;
     const url = new URL(location.href);
     url.searchParams.delete("project");
-    url.hash = front === "work" ? projects[project].id : front ?? "";
+    url.hash = front === "work" ? (projects[project]?.id ?? "work") : front ?? "";
     history.replaceState(null, "", url);
   }, [front, project, boot]);
   useEffect(() => {
     function keys(e: KeyboardEvent) {
-      if (boot || ["story", "lock", "game", "explore"].includes(layer)) return;
+      if (boot || ["story", "lock", "game", "explore", "vault"].includes(layer)) return;
       if (e.key === "F3") {
         e.preventDefault();
         open(overview ? "" : "overview");
@@ -233,7 +239,7 @@ export default function App() {
       ["Replay intro", replay],
     ],
     File: [
-      ["Open projects", () => launch("work")],
+      ["Open projects", () => launch("work", -1)],
       ["View résumé", () => launch("resume")],
       ["Contact Allen", () => launch("contact")],
       ...(front ? [[`Close ${apps[front]}`, () => close(front)] as [string, () => void]] : []),
@@ -356,6 +362,7 @@ export default function App() {
           setWall(podium);
         },
         game,
+        vault: () => open("vault"),
       }}
     >
       <main
@@ -498,6 +505,11 @@ export default function App() {
         {search && <Spotlight launch={launch} close={dismiss} />}
         {layer === "lock" && <LockScreen launch={launch} close={dismiss} />}
         {layer === "story" && <Story launch={launch} close={dismiss} />}
+        {layer === "vault" && (
+          <Suspense>
+            <Vault close={dismiss} />
+          </Suspense>
+        )}
         {layer === "game" && <Arcade close={dismiss} />}
         {boot && <Opening finish={finish} skip={() => setBoot(false)} reduced={reduced} />}
       </main>

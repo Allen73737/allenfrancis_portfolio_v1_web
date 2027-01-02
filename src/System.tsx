@@ -12,7 +12,7 @@ import Wallpaper, { wallImage, wallpapers } from "./Wallpaper";
 import { AppIcon, ControlIcon } from "./AppIcon";
 import { Strip } from "./Poster";
 import { Icon } from "./ui";
-import { profile, projects } from "./content";
+import { cover, profile, projects } from "./content";
 import { motion, useMotionValue, useSpring, useTransform, type MotionValue } from "motion/react";
 
 export interface Controls {
@@ -37,6 +37,8 @@ export interface Controls {
   bonus: boolean;
   unlock: () => void;
   game: () => void;
+  /** The uncut CV. Nothing in the menus leads here. */
+  vault: () => void;
 }
 export const System = createContext<Controls>(null!);
 export const useSystem = () => useContext(System);
@@ -174,7 +176,7 @@ export function LockScreen({ launch, close }: { launch: Launch; close: () => voi
           <p>Swipe up or press Enter</p>
         </div>
         <nav>
-          <button onClick={() => launch("work")}>Explore work</button>
+          <button onClick={() => launch("work", -1)}>Explore work</button>
           <button onClick={() => launch("resume")}>View résumé</button>
         </nav>
       </div>
@@ -200,7 +202,7 @@ export function Spotlight({ launch, close }: { launch: Launch; close: () => void
     {
       id: "film",
       name: "Watch the film",
-      description: "Nine scenes in 3D · day and thriller cuts",
+      description: "Ten scenes in 3D · day and thriller cuts",
       run: () => s.watch(),
     },
     {
@@ -212,7 +214,7 @@ export function Spotlight({ launch, close }: { launch: Launch; close: () => void
     ...projects.map((p, i): Result => ({
       id: "work",
       name: p.name,
-      description: p.type + " · " + p.tech.join(", ") + " · " + p.role,
+      description: `${p.type}. ${p.line} ${p.stack.map(([, list]) => list).join(", ")}`,
       run: () => launch("work", i),
       photo: i,
     })),
@@ -241,12 +243,13 @@ export function Spotlight({ launch, close }: { launch: Launch; close: () => void
       description:
         (
           {
-            skills: "Backend · AI · languages · developer files",
-            about: "Athletics · hackathons · certifications",
-            journey: "Internship · education · ICT Academy",
+            work: `All ${projects.length} projects`,
+            skills: "Backend · AI · IoT · languages · developer files",
+            about: "KCYM president · football · athletics · hackathons · certificates",
+            journey: "Internship · education · ICT Academy · ECE minor",
           } as Partial<Record<AppId, string>>
         )[id] || "Application",
-      run: () => launch(id),
+      run: () => (id === "work" ? launch(id, -1) : launch(id)),
     })),
   ];
   const results = options.filter((r) =>
@@ -310,7 +313,7 @@ export function Spotlight({ launch, close }: { launch: Launch; close: () => void
           {selected && (
             <aside>
               {selected.photo !== undefined ? (
-                <img src={`${import.meta.env.BASE_URL}project-${selected.photo}.webp`} alt="" />
+                <img src={cover(selected.photo)} alt="" />
               ) : (
                 <AppIcon name={selected.id} />
               )}
@@ -450,7 +453,7 @@ function Widget({
     [note, write] = useState("Try a rate limit in SMRIDGE → Demo.");
   useEffect(() => {
     if (name !== "Featured work" || s.reduced) return;
-    const t = setInterval(() => next((i) => (i + 1) % 3), 8000);
+    const t = setInterval(() => next((i) => (i + 1) % projects.length), 8000);
     return () => clearInterval(t);
   }, [name, s.reduced]);
   const i = widgetNames.indexOf(name);
@@ -490,13 +493,13 @@ function Widget({
         </>
       ) : i === 1 ? (
         <button onClick={() => launch("work", slide)}>
-          <img draggable="false" alt="" src={`${import.meta.env.BASE_URL}project-${slide}.webp`} />
+          <img draggable="false" alt="" src={cover(slide)} />
           {projects[slide].name}
         </button>
       ) : i === 2 ? (
         <button onClick={() => launch("contact")}>Email Allen ↗</button>
       ) : i === 3 ? (
-        <button onClick={() => launch("skills")}>Full-stack & applied AI</button>
+        <button onClick={() => launch("skills")}>Full stack, AI and IoT</button>
       ) : i === 4 ? (
         <textarea
           aria-label="Personal note"
@@ -505,7 +508,7 @@ function Widget({
           onChange={(e) => write(e.target.value)}
         />
       ) : (
-        <button onClick={() => launch("journey")}>B.Tech · Class of 2027</button>
+        <button onClick={() => launch("journey")}>B.Tech CSE, ECE minor · 2027</button>
       )}
     </motion.div>
   );

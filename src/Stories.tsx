@@ -1,5 +1,5 @@
 import { useState, useEffect, useRef } from "react";
-import { projects } from "./content";
+import { cover, fields, projects, type Field, type Project } from "./content";
 import { Icon } from "./ui";
 import { ProjectArt } from "./Artwork";
 import type { Launch } from "./Apps";
@@ -12,7 +12,7 @@ const stories = [
   },
   {
     title: "Same platform. Whose view?",
-    copy: "On the job portal, the challenge was deciding who could do what. I built the backend for three roles and added AI tools for both sides of the hiring process.",
+    copy: "On Joblerix, the challenge was deciding who could do what. I built the backend for three roles and added AI tools for both sides of the hiring process.",
     choice:
       "I checked permissions by role on the backend. An employer can search candidates, while a job seeker gets tools to work on their own application.",
   },
@@ -267,104 +267,193 @@ function Architecture() {
     </div>
   );
 }
+/** Every project at once. The chips narrow it down. */
+function Gallery({ open }: { open: (i: number) => void }) {
+  const [field, pick] = useState<Field | null>(null);
+  const shown = projects.map((p, i) => ({ p, i })).filter(({ p }) => !field || p.fields.includes(field));
+  return (
+    <div className="gallery">
+      <h2>{projects.length} projects.</h2>
+      <p>Three are written up with demos you can play with. The rest show what they do, how far along they are, and their code.</p>
+      <div className="switches" role="group" aria-label="Filter projects">
+        <button aria-pressed={!field} onClick={() => pick(null)}>
+          All
+        </button>
+        {fields.map((f) => (
+          <button key={f} aria-pressed={field === f} onClick={() => pick(field === f ? null : f)}>
+            {f}
+          </button>
+        ))}
+      </div>
+      <p className="srOnly" role="status">
+        {shown.length} projects shown
+      </p>
+      <ul key={field}>
+        {shown.map(({ p, i }, n) => (
+          <li key={p.id} className={i < 3 ? "lead" : ""} style={{ animationDelay: `${Math.min(n * 35, 400)}ms` }}>
+            <button onClick={() => open(i)}>
+              <img src={cover(i)} alt="" loading="lazy" width="1280" height="720" />
+              <b>{p.name}</b>
+              <span>{p.type}</span>
+              <small>{p.status}</small>
+            </button>
+          </li>
+        ))}
+      </ul>
+    </div>
+  );
+}
+function Stack({ project }: { project: Project }) {
+  return (
+    <dl className="toolset">
+      {project.stack.map(([group, list]) => (
+        <div key={group}>
+          <dt>{group}</dt>
+          <dd>{list}</dd>
+        </div>
+      ))}
+    </dl>
+  );
+}
 export default function ProjectReader({
   index,
   launch,
   tab,
 }: {
+  /** -1 shows all of them. */
   index: number;
   launch: Launch;
   tab: number;
 }) {
   const setTab = (value: number) => launch("work", index, value);
-  const body = useRef<HTMLDivElement>(null);
+  const body = useRef<HTMLDivElement>(null),
+    list = useRef<HTMLElement>(null);
   useEffect(() => {
     const node = body.current;
     if (node) node.scrollTop = tab ? (node.querySelector(".cover")?.clientHeight ?? 0) : 0;
   }, [tab]);
+  useEffect(() => {
+    const nav = list.current!,
+      on = nav.querySelector<HTMLElement>("[aria-pressed=true]");
+    if (on) nav.scrollTo(on.offsetLeft - nav.clientWidth / 2 + on.clientWidth / 2, on.offsetTop - nav.clientHeight / 2);
+  }, []);
   const project = projects[index],
     story = stories[index],
-    Demo = [Fallback, Roles, Energy][index];
-  const select = (i: number) => {
-    launch("work", i);
-  };
+    Demo = [Fallback, Roles, Energy][index],
+    study = project?.study;
+  const select = (i: number) => launch("work", i);
   return (
     <div className="reader">
-      <nav aria-label="Select a project">
+      <nav aria-label="Select a project" ref={list}>
+        <button aria-pressed={!project} onClick={() => select(-1)}>
+          All projects
+        </button>
         {projects.map((p, i) => (
           <button key={p.id} aria-pressed={index === i} onClick={() => select(i)}>
-            <img src={`${import.meta.env.BASE_URL}project-${i}.webp`} alt="" />
-            {i === 1 ? "Job Portal" : p.name}
+            <img src={cover(i)} alt="" loading="lazy" />
+            {p.name}
           </button>
         ))}
       </nav>
-      <div key={project.id} ref={body} className="projectBody">
-        <div
-          className="cover"
-          style={{
-            backgroundImage: `linear-gradient(0deg,#040613d9,transparent),url(${import.meta.env.BASE_URL}project-${index}.webp)`,
-          }}
-        >
-          <small>
-            0{index + 1} / {project.type}
-          </small>
-          <h2>{project.name}</h2>
-          <p>{project.role}</p>
+      {!project ? (
+        <div className="projectBody">
+          <Gallery open={select} />
         </div>
-        <div className="projectTabs">
-          {["Story", "Demo", "Architecture"].map((t, i) => (
-            <button aria-pressed={tab === i} onClick={() => setTab(i)} key={t}>
-              {t}
-            </button>
-          ))}
-          <a href={project.demo} target="_blank" rel="noreferrer">
-            Live demo <Icon name="external" size={15} />
-          </a>
-        </div>
-        <div className="prose" key={tab}>
-          {tab === 0 ? (
-            <>
-              <h3>{story.title}</h3>
-              <p>{story.copy}</p>
-              <button className="primary" onClick={() => setTab(1)}>
-                {["Try the fallback chain", "Switch user roles", "Inspect electricity use"][index]}{" "}
-                <Icon name="right" />
-              </button>
-              <h4>My contribution</h4>
-              <p>{project.contribution}</p>
-              <h4>What I chose</h4>
-              <p>{project.decision}</p>
-              <h4>Outcome & limitations</h4>
-              <p>{project.result}</p>
-            </>
-          ) : tab === 1 ? (
-            <>
-              <Demo />
-              <h4>My decision</h4>
-              <p>{story.choice}</p>
-            </>
-          ) : (
-            <>
-              {index === 0 ? <Architecture /> : <ProjectArt project={project} />}
-              <h4>{project.role}</h4>
-              <p>{project.decision}</p>
-              <h4>How it works</h4>
-              <p>{project.system}</p>
-              <div className="row">
-                {project.tech.map((t) => (
-                  <span key={t}>{t}</span>
-                ))}
-              </div>
-            </>
-          )}
-          <button
-            className="plain next"
-            onClick={() => (index < 2 ? select(index + 1) : launch("journey"))}
+      ) : (
+        <div key={project.id} ref={body} className="projectBody">
+          <div
+            className="cover"
+            style={{ backgroundImage: `linear-gradient(0deg,#0b0706e6,transparent 75%),linear-gradient(90deg,#0b0706c9,transparent 68%),url(${cover(index)})` }}
           >
-            Next: {["Job Portal", "VoltIQ", "My journey"][index]} <Icon name="right" />
-          </button>
+            <h2>{project.name}</h2>
+            <p>
+              {project.type}. {project.role ? `${project.role}. ` : ""}
+              <b>{project.status}</b>
+            </p>
+          </div>
+          <div className="projectTabs">
+            {["Story", "Demo", "Architecture"].map(
+              (t, i) =>
+                (i !== 1 || index < 3) && (
+                  <button aria-pressed={tab === i} onClick={() => setTab(i)} key={t}>
+                    {t}
+                  </button>
+                ),
+            )}
+            <span>
+              {project.code.map((c) => (
+                <a key={c.href} href={c.href} target="_blank" rel="noreferrer">
+                  {c.label} <Icon name="external" size={15} />
+                </a>
+              ))}
+              {project.demo && (
+                <a href={project.demo} target="_blank" rel="noreferrer">
+                  Live site <Icon name="external" size={15} />
+                </a>
+              )}
+            </span>
+          </div>
+          <div className="prose" key={tab}>
+            {tab === 1 && index < 3 ? (
+              <>
+                <Demo />
+                <h4>My decision</h4>
+                <p>{story.choice}</p>
+              </>
+            ) : tab === 2 ? (
+              <>
+                {index === 0 ? <Architecture /> : <ProjectArt project={project} />}
+                {study && (
+                  <>
+                    <h4>How it works</h4>
+                    <p>{study.system}</p>
+                  </>
+                )}
+                <h4>Built with</h4>
+                <Stack project={project} />
+              </>
+            ) : (
+              <>
+                <h3>{story ? story.title : project.line}</h3>
+                <p>{story ? story.copy : project.about}</p>
+                {story && (
+                  <button className="primary" onClick={() => setTab(1)}>
+                    {["Try the fallback chain", "Switch user roles", "Inspect electricity use"][index]}{" "}
+                    <Icon name="right" />
+                  </button>
+                )}
+                <h4>What is in it</h4>
+                <ul className="parts">
+                  {project.parts.map((t) => (
+                    <li key={t}>{t}</li>
+                  ))}
+                </ul>
+                {study ? (
+                  <>
+                    <h4>My contribution</h4>
+                    <p>{study.contribution}</p>
+                    <h4>What I chose</h4>
+                    <p>{study.decision}</p>
+                    <h4>Outcome and limitations</h4>
+                    <p>{study.result}</p>
+                  </>
+                ) : (
+                  <>
+                    <h4>Built with</h4>
+                    <Stack project={project} />
+                  </>
+                )}
+              </>
+            )}
+            <button
+              className="plain next"
+              onClick={() => (index < projects.length - 1 ? select(index + 1) : launch("journey"))}
+            >
+              Next: {projects[index + 1]?.name ?? "My journey"} <Icon name="right" />
+            </button>
+          </div>
         </div>
-      </div>
+      )}
     </div>
   );
 }

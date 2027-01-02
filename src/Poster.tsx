@@ -1,12 +1,13 @@
 import { useEffect, useRef, useState } from "react";
 import type { Launch } from "./Apps";
 import { acts } from "./film/Film";
+import { projects } from "./content";
 import { useSystem } from "./System";
 import { Icon, use3D } from "./ui";
 
 const base = import.meta.env.BASE_URL;
 
-/** Nine frames of the film. Each one plays it from that scene. */
+/** A frame from every act of the film. Each one plays it from that scene. */
 export function Strip() {
   const s = useSystem();
   return (
@@ -82,16 +83,16 @@ export default function Poster({ launch, behind }: { launch: Launch; behind: boo
         </h1>
         {s.wall === 0 && <Robot awake={!behind} open={() => launch("about")} />}
         <div className="billText">
-          <p>Computer science student in Kerala. I build full-stack applications and AI tools.</p>
+          <p>Computer science student in Kerala, with a minor in electronics. I build full-stack, AI and IoT products.</p>
           <button className="primary" onClick={() => s.watch()}>
             <Icon name="play" size={19} /> Watch the film
           </button>
-          <button className="plain" onClick={() => launch("work")}>
-            See my projects
+          <button className="plain" onClick={() => launch("work", -1)}>
+            See all {projects.length} projects
           </button>
         </div>
         <div className="billText">
-          <p>Graduating in 2027, and looking for my first full-time software engineering role.</p>
+          <p>Graduating in 2027, and looking for an entry-level software engineering role.</p>
           <button className="primary paper" onClick={() => launch("resume")}>
             Read my résumé <Icon name="right" size={19} />
           </button>

@@ -923,3 +923,135 @@
 .os .terminal input {
   caret-color: #ffb27a;
 }
+
+/* All the projects on one wall */
+.gallery {
+  padding: 3.6cqw 4.3cqw 5cqw;
+}
+.os .gallery h2 {
+  font-family: var(--heavy);
+  font-weight: 860;
+  font-stretch: 78%;
+  font-size: clamp(38px, 7cqw, 92px);
+  line-height: 0.9;
+  letter-spacing: -0.02em;
+}
+.gallery > p:not(.srOnly) {
+  max-width: 38em;
+  margin: 14px 0 20px;
+  font-size: clamp(15px, 1.5cqw, 18px);
+  color: var(--soft);
+}
+.gallery .switches {
+  flex-wrap: wrap;
+}
+.gallery ul {
+  display: grid;
+  grid-template-columns: repeat(12, 1fr);
+  gap: clamp(18px, 2.4cqw, 34px) clamp(12px, 1.6cqw, 22px);
+  margin-top: 24px;
+}
+.gallery li {
+  grid-column: span 3;
+  animation: arrive 0.5s var(--ease) both;
+}
+.gallery li.lead {
+  grid-column: span 4;
+}
+.gallery li button {
+  display: grid;
+  width: 100%;
+  text-align: left;
+  line-height: 1.35;
+}
+.gallery li img {
+  width: 100%;
+  height: auto;
+  aspect-ratio: 16 / 10;
+  object-fit: cover;
+  border-radius: 10px;
+  margin-bottom: 11px;
+  transition: scale 0.5s var(--ease), filter 0.4s;
+}
+.gallery li button:hover img {
+  scale: 1.025;
+  filter: brightness(1.14);
+}
+.gallery li b {
+  font-family: var(--heavy);
+  font-weight: 800;
+  font-stretch: 84%;
+  font-size: clamp(19px, 2cqw, 26px);
+  line-height: 1.1;
+}
+.gallery li span {
+  color: var(--soft);
+}
+.gallery li small {
+  font-size: 14px;
+  color: #ffa562;
+}
+.os .cover p b {
+  color: #ffb27a;
+  font-weight: 650;
+}
+.projectTabs > span {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 2.4cqw;
+  margin-left: auto;
+}
+.projectTabs > span a {
+  margin: 0;
+}
+.toolset {
+  margin: 14px 0 8px;
+}
+.toolset > div {
+  display: grid;
+  grid-template-columns: minmax(8em, 0.34fr) 1fr;
+  gap: 2px 20px;
+  padding: 11px 0;
+  border-top: 1px solid var(--line);
+}
+.toolset dt {
+  font-weight: 650;
+}
+.toolset dd {
+  color: var(--soft);
+}
+.os .parts {
+  display: grid;
+  gap: 8px;
+  padding-left: 1.1em;
+  list-style: disc;
+  color: var(--soft);
+}
+@container (max-width: 900px) {
+  .gallery li,
+  .gallery li.lead {
+    grid-column: span 4;
+  }
+}
+@container (max-width: 740px) {
+  .gallery li,
+  .gallery li.lead {
+    grid-column: span 6;
+  }
+  .os .reader nav {
+    justify-content: flex-start;
+    overflow: auto hidden;
+    scrollbar-width: none;
+  }
+  .os .reader nav button {
+    width: auto;
+    flex: none;
+    padding: 4px 12px;
+  }
+  .toolset > div {
+    grid-template-columns: 1fr;
+  }
+  .projectTabs > span {
+    flex-wrap: nowrap;
+  }
+}

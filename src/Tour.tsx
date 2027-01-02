@@ -1,6 +1,6 @@
 import { useState, useRef } from "react";
 import { Modal, useSystem } from "./System";
-import { profile, projects } from "./content";
+import { cover, profile, projects } from "./content";
 import { AppIcon } from "./AppIcon";
 import { Icon } from "./ui";
 import Opening from "./Opening";
@@ -12,13 +12,13 @@ const chapters: { app: AppId; label: string; title: string; text: string }[] = [
     app: "about",
     label: "Hello",
     title: "Inside my world.",
-    text: "I’m Allen Francis, a computer science student in Kerala. Let me show you what I’ve been building, from fridge sensors to hiring tools.",
+    text: "I’m Allen Francis, a computer science student in Kerala. Let me show you what I’ve been building, from fridge sensors to AI that reads codebases.",
   },
   {
     app: "journey",
     label: "2023 — 2027",
     title: "Computer science in Kerala.",
-    text: `I’m in my final year of B.Tech Computer Science and Engineering at ${profile.college}. I’m drawn to the parts of an application that connect the screen to the data behind it.`,
+    text: `I’m in my final year of B.Tech Computer Science and Engineering at ${profile.college}, with a minor in Electronics and Communication. I’m drawn to the parts of an application that connect the screen to the data behind it.`,
   },
   {
     app: "skills",
@@ -26,17 +26,17 @@ const chapters: { app: AppId; label: string; title: string; text: string }[] = [
     title: "ICT Academy of Kerala.",
     text: "As a full-stack development intern, I worked in Agile sprints and took part in code reviews. I built applications with React, Node.js, Express and MongoDB.",
   },
-  ...projects.map((p) => ({
+  ...projects.slice(0, 3).map((p) => ({
     app: "work" as const,
     label: p.type,
     title: p.name,
-    text: p.contribution + " " + p.decision,
+    text: p.study!.contribution + " " + p.study!.decision,
   })),
   {
     app: "about",
     label: "Off the keyboard",
     title: "Passing the baton.",
-    text: "I earned a silver medal in the 4 × 100 m relay at the CBSE Cluster State Athletics Meet. On campus, I co-led event design for the Tech Fest 2026 Treasure Hunt.",
+    text: "I earned a silver medal in the 4 × 100 m relay at the CBSE Cluster State Athletics Meet. I’m president of KCYM at St. George Forane Church, Vazhakulam, and I co-led event design for the Tech Fest 2026 Treasure Hunt.",
   },
   { app: "contact", label: "Contact", title: "Let’s talk.", text: "" },
 ];
@@ -71,7 +71,7 @@ export default function Story({ launch, close }: { launch: Launch; close: () => 
           <h2>Thanks for visiting.</h2>
           <nav>
             <a href={"mailto:" + profile.email}>Contact me</a>
-            <button onClick={() => launch("work")}>Explore work</button>
+            <button onClick={() => launch("work", -1)}>Explore work</button>
             <button onClick={s.home}>Desktop</button>
           </nav>
         </div>
@@ -146,7 +146,7 @@ export default function Story({ launch, close }: { launch: Launch; close: () => 
                     {app === "work" ? (
                       <img
                         className="tourPhoto"
-                        src={`${import.meta.env.BASE_URL}project-${i - 3}.webp`}
+                        src={cover(i - 3)}
                         alt=""
                       />
                     ) : i === 0 ? (

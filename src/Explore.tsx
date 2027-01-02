@@ -2,7 +2,7 @@ import { Modal, useSystem } from "./System";
 import type { Launch } from "./Apps";
 import { Icon } from "./ui";
 import { ControlIcon } from "./AppIcon";
-import { projects } from "./content";
+import { cover, projects } from "./content";
 
 export default function Explore({
   launch,
@@ -27,14 +27,18 @@ export default function Explore({
         </header>
         <h3>Interactive projects</h3>
         <div className="demoLinks">
-          {projects.map((p, i) => (
+          {projects.slice(0, 3).map((p, i) => (
             <button key={p.id} onClick={() => launch("work", i, 1)}>
-              <img src={`${import.meta.env.BASE_URL}project-${i}.webp`} alt="" />
-              <b>{i === 1 ? "Job Portal" : p.name}</b>
+              <img src={cover(i)} alt="" />
+              <b>{p.name}</b>
               <span>{["Sensors & AI fallback", "Switch user roles", "Energy reports"][i]}</span>
             </button>
           ))}
         </div>
+        <button className="architectureLink" onClick={() => launch("work", -1)}>
+          <Icon name="play" />
+          See all {projects.length} projects <Icon name="right" />
+        </button>
         <button className="architectureLink" onClick={() => launch("work", 0, 2)}>
           <Icon name="core" />
           Rotate SMRIDGE architecture <Icon name="right" />

@@ -3,7 +3,7 @@ import type { Project } from "./content";
 
 export function ProjectArt({ project }: { project: Project }) {
   const id = useId();
-  const [bg, accent, signal] = project.palette;
+  const [bg, accent, signal] = ["#14100e", "#ffe2c8", "#ff8a3d"];
   return (
     <svg
       viewBox="0 0 600 330"
@@ -46,7 +46,7 @@ export function ProjectArt({ project }: { project: Project }) {
             width="126"
             height="100"
             rx="12"
-            fill={i === 1 ? "#262643" : "#18192c"}
+            fill={i === 1 ? "#3a2418" : "#211915"}
             stroke={accent}
             strokeWidth={i === 1 ? 1.6 : 1}
           />

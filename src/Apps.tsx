@@ -1,7 +1,7 @@
 import { wallImage, wallpapers } from "./Wallpaper";
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { widgetNames, useSystem } from "./System";
-import { profile, projects } from "./content";
+import { certificates, education, interests, internship, leadership, profile, projects, skills } from "./content";
 import ProjectReader from "./Stories";
 import Resume from "./Resume";
 import { Icon } from "./ui";
@@ -23,6 +23,7 @@ export type Launch = (id: AppId, project?: number, tab?: number) => void;
 export type AppProps = {
   id: AppId;
   launch: Launch;
+  /** -1 shows all of them. */
   project: number;
   projectTab: number;
   wall: number;
@@ -31,27 +32,14 @@ export type AppProps = {
   toggle: () => void;
   replay: () => void;
 };
-const tools = [
-  ["Languages", "Java, Python, JavaScript, C, Dart, PHP"],
-  ["Frontend", "React, Flutter, Three.js, GSAP, Framer Motion"],
-  ["Backend", "Node.js, Express, Spring Boot, FastAPI, REST, JWT, Socket.IO"],
-  ["Data & tooling", "PostgreSQL, MongoDB, Firebase, Git, GitHub, Docker"],
-  ["Applied AI", "Groq API, Llama fallback chains, RAG, semantic search, prompt engineering"],
-];
-const entries = [
+const entries: [string, string, string][] = [
   ["2026", "Tech Fest", "I co-led the event design for the Treasure Hunt."],
-  [
-    "Jun – Jul 2025",
-    "Full Stack Development Intern",
-    "At ICT Academy of Kerala, I built applications with React, Node.js, Express and MongoDB. I worked in Agile sprints, took part in code reviews and practiced REST API development and state management.",
-  ],
-  [
-    "2023 – 2027",
-    "B.Tech, Computer Science and Engineering",
-    `${profile.college}, Kerala · CGPA 7.8`,
-  ],
-  ["2023", "Class XII · CBSE", "Carmel CMI Public School, Vazhakulam · 85.4%"],
-  ["2021", "Class X · CBSE", "Holy Trinity School, Palakkad · 91.6%"],
+  [internship.when, internship.title, `${internship.place}. ${internship.points.join(" ")}`],
+  ...education.map(([when, what, where, mark], i): [string, string, string] => [
+    when,
+    what,
+    `${where}. ${mark}${i ? "" : `. Minor in Electronics and Communication Engineering. ${profile.university}`}.`,
+  ]),
 ];
 function Notes({ launch }: { launch: Launch }) {
   return (
@@ -60,7 +48,8 @@ function Notes({ launch }: { launch: Launch }) {
       <div className="aboutGrid">
         <div>
           <p className="lede">
-            I’m a final-year computer science student at {profile.college}, based in Muvattupuzha, Kerala.
+            I’m a final-year computer science student at {profile.college}, with a minor in Electronics and
+            Communication. I’m based in Muvattupuzha, Kerala.
           </p>
           <p>
             For SMRIDGE, I helped lead a team of four. I had to connect sensor data, a backend and an AI recipe
@@ -68,41 +57,47 @@ function Notes({ launch }: { launch: Launch }) {
             the database to the charts.
           </p>
           <p>
-            I’m looking for my first full-time software engineering role. I want to work on reliable software and keep
-            learning from other engineers.
+            I’ve also built a desktop assistant, a scam detector, a platform that reads codebases and a smartwatch
+            companion. I like taking an idea from a sketch to something that runs, and I learn new tools by
+            making things with them.
           </p>
+          <p>I’m looking for an entry-level software engineering role, starting in 2027.</p>
           <div className="row">
             <button className="primary" onClick={() => launch("journey")}>
               My journey <Icon name="right" />
             </button>
+            <button className="plain" onClick={() => launch("work", -1)}>
+              All {projects.length} projects
+            </button>
             <button className="plain" onClick={() => launch("skills")}>
-              Explore my stack
+              My stack
             </button>
           </div>
         </div>
         <dl>
-          <div>
-            <dt>Graduating</dt>
-            <dd>2027, CGPA 7.8</dd>
-          </div>
-          <div>
-            <dt>On the track</dt>
-            <dd>Silver medal, 4 × 100 m relay, CBSE Cluster State Athletics Meet</dd>
-          </div>
-          <div>
-            <dt>On campus</dt>
-            <dd>Co-led event design for the Treasure Hunt at Tech Fest 2026, and joined multiple hackathons</dd>
-          </div>
-          <div>
-            <dt>Cognizant SkillSpring</dt>
-            <dd>Agentic AI, Generative AI, Modern AI, Prompt Engineering, Agile, React and GitHub Copilot</dd>
-          </div>
-          <div>
-            <dt>Training</dt>
-            <dd>Full Stack Web Development, ICT Academy of Kerala, 2025. Data Science with Python, SkillUp by Simplilearn, 2023</dd>
-          </div>
+          {leadership.map(([what, more]) => (
+            <div key={what}>
+              <dt>{what}</dt>
+              <dd>{more}</dd>
+            </div>
+          ))}
+          {interests.map(([what, more]) => (
+            <div key={what}>
+              <dt>{what}</dt>
+              <dd>{more}</dd>
+            </div>
+          ))}
         </dl>
       </div>
+      <h3>Certificates</h3>
+      <dl className="toolset">
+        {certificates.map(([what, from]) => (
+          <div key={what}>
+            <dt>{from}</dt>
+            <dd>{what}</dd>
+          </div>
+        ))}
+      </dl>
     </div>
   );
 }
@@ -115,18 +110,17 @@ function Journey({ launch }: { launch: Launch }) {
           .slice()
           .reverse()
           .map(([date, title, copy]) => (
-            <article key={date}>
+            <article key={date + title}>
               <small>{date}</small>
               <div>
                 <details open={date.includes("2025")}>
                   <summary>{title}</summary>
                   <p>{copy}</p>
-                  {date.includes("2027") &&
-                    projects.map((p, i) => (
-                      <button key={p.id} className="plain" onClick={() => launch("work", i)}>
-                        {p.name} ↗
-                      </button>
-                    ))}
+                  {date.includes("2027") && (
+                    <button className="plain" onClick={() => launch("work", -1)}>
+                      The {projects.length} projects I built along the way ↗
+                    </button>
+                  )}
                 </details>
               </div>
             </article>
@@ -175,23 +169,37 @@ export function Contact() {
 function Terminal({ launch }: { launch: Launch }) {
   const system = useSystem();
   const files: Record<string, string> = {
-    "about.md": `# Allen Francis\n${profile.role}\n${profile.college} · Kerala, India\nGraduating in 2027`,
+    "about.md": `# Allen Francis\n${profile.role}\n${profile.college}\n${profile.place}\nGraduating in 2027`,
     "experience/ict-academy.md": entries[1].join("\n"),
     ...Object.fromEntries(
       projects.map((p) => [
         "projects/" + p.id,
-        [p.name, p.role, p.contribution, p.system, p.decision, p.demo].join("\n\n"),
+        [
+          `# ${p.name}`,
+          [p.type, p.role, p.status].filter(Boolean).join(" · "),
+          p.about,
+          p.parts.map((t) => "- " + t).join("\n"),
+          p.study && p.study.system,
+          p.study && p.study.decision,
+          p.stack.map(([k, v]) => `${k}: ${v}`).join("\n"),
+          [...p.code.map((c) => c.href), p.demo].filter(Boolean).join("\n"),
+        ]
+          .filter(Boolean)
+          .join("\n\n"),
       ]),
     ),
     "skills.json": JSON.stringify(
-      Object.fromEntries(tools.map(([k, v]) => [k, v.split(", ")])),
+      Object.fromEntries(skills.map(([k, v]) => [k, v.split(", ")])),
       null,
       2,
     ),
     "achievements.md":
-      "Silver medal · 4 × 100 m relay, CBSE Cluster State Athletics Meet\nTech Fest 2026 · Treasure Hunt event design co-lead",
+      leadership.map(([what, more]) => `${what}\n${more}`).join("\n\n"),
+    "certificates.md": certificates.map(([what, from]) => `${from}\n${what}`).join("\n\n"),
     "contact.txt": [profile.email, ...profile.links.map((l) => l.href)].join("\n"),
     ".hidden/arcade": "Type play in Terminal to unlock a wallpaper.",
+    ".hidden/uncut.lock":
+      "LOCKED\n\nFour runners carried it. Nobody dropped it.\nWatch the relay again, then type: unlock <what it was>",
   };
   const [file, select] = useState("about.md"),
     [tabs, open] = useState(["about.md"]),
@@ -206,15 +214,15 @@ function Terminal({ launch }: { launch: Launch }) {
     [value, setValue] = useState("");
   const input = useRef<HTMLInputElement>(null);
   const answers: Record<string, string> = {
-    skills: tools.map(([a, b]) => a + "\n" + b).join("\n\n"),
+    skills: skills.map(([a, b]) => a + "\n" + b).join("\n\n"),
     whoami: `Allen Francis — ${profile.role}\n${profile.college}`,
-    projects: projects.map((p) => `${p.id} — ${p.name}\n${p.contribution}`).join("\n\n"),
+    projects: projects.map((p) => `${p.id.padEnd(18)}${p.type} (${p.status.toLowerCase()})`).join("\n"),
     contact: profile.email,
     ls: Object.keys(files)
       .filter((f) => !f.startsWith("."))
       .join("\n"),
     coffee: "Brewing… Try ls -a to see what’s hiding here.",
-    help: "ls · ls -a · cat <file> · open <file> · coffee · skills · whoami · projects · contact · clear\nType open followed by smridge, job-portal, or voltiq.",
+    help: "ls · ls -a · cat <file> · open <file> · coffee · skills · whoami · projects · contact · clear\nType open and a project, such as open smridge. The projects command lists them all.",
   };
   function run(line: string) {
     const cmd = line.trim().toLowerCase();
@@ -224,11 +232,17 @@ function Terminal({ launch }: { launch: Launch }) {
     if (cmd === "ls -a") reveal(true);
     if (cmd.startsWith("open ")) read(path);
     if (cmd === "play") system.game();
+    const key = cmd.startsWith("unlock ");
+    if (key && path === "baton") system.vault();
     const output =
       cmd === "ls -a"
         ? Object.keys(files).join("\n")
-        : cmd === "play"
-          ? "Launching arcade"
+        : key
+          ? path === "baton"
+            ? "Handed over cleanly. Opening the uncut reel."
+            : "That is not what they were carrying."
+          : cmd === "play"
+            ? "Launching arcade"
           : cmd.startsWith("cat ") && Object.hasOwn(files, path)
             ? drafts[path]
             : cmd.startsWith("open ") && Object.hasOwn(files, path)
@@ -384,8 +398,8 @@ export default function AppContent(props: AppProps) {
         <div className="reading">
           <h2>Quick guide.</h2>
           <p>
-            Open Projects to try a design decision in each case study. Explore Journey for my
-            internship and education, or run <b>skills</b> in Terminal to see my stack.
+            Open Projects to see all {projects.length}, and try a design decision in the first three. Explore Journey for
+            my internship and education, or run <b>skills</b> in Terminal to see my stack.
           </p>
           <h3>Watch the film</h3>
           <p>
@@ -404,7 +418,7 @@ export default function AppContent(props: AppProps) {
             Press F3 for Mission Control. Drag a window edge to resize, or its title bar to either
             side to snap. Try coffee in Terminal or tap the AllenOS logo five times.
           </p>
-          <button className="primary" onClick={() => launch("work")}>
+          <button className="primary" onClick={() => launch("work", -1)}>
             Start with projects <Icon name="right" />
           </button>
         </div>

@@ -1857,12 +1857,13 @@ function volt(): FilmSet {
   };
 }
 
+/** One row of keys per group. */
 export const stack: [string, string[]][] = [
-  ["Languages", ["Java", "Python", "JavaScript", "C", "Dart", "PHP"]],
-  ["Frontend", ["React", "Flutter", "Three.js", "GSAP", "Framer Motion"]],
-  ["Backend", ["Node.js", "Express", "Spring Boot", "FastAPI", "REST", "JWT", "Socket.IO"]],
-  ["Data and tooling", ["PostgreSQL", "MongoDB", "Firebase", "Git", "GitHub", "Docker"]],
-  ["Applied AI", ["Groq API", "Llama", "RAG", "Semantic search"]],
+  ["Languages", ["Java", "Python", "JavaScript", "TypeScript", "Dart", "C", "PHP"]],
+  ["Frontend", ["React", "Next.js", "Flutter", "Three.js", "Tailwind", "Framer Motion", "HTML + CSS"]],
+  ["Backend", ["Node.js", "Express", "Spring Boot", "FastAPI", "Go", "REST", "WebSockets"]],
+  ["Data and tools", ["PostgreSQL", "MongoDB", "Supabase", "Redis", "ChromaDB", "Docker", "Git"]],
+  ["AI and IoT", ["LLMs", "RAG", "Semantic search", "OCR", "Prompts", "ESP32", "Bluetooth LE"]],
 ];
 function keycaps(): FilmSet {
   const scene = new T.Scene(),
