@@ -1,0 +1,323 @@
+.cv {
+  --ink: #10162a;
+  --soft: #4b5268;
+  --pen: #ffb27a;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) clamp(300px, 29cqw, 390px);
+  align-items: start;
+  gap: clamp(20px, 2.6cqw, 44px);
+  min-height: 100%;
+  padding: clamp(20px, 2.8cqw, 44px);
+  font-size: 15px;
+  line-height: 1.5;
+  color: #eef2ff;
+  /* The desk under the page: one warm lamp from the left. */
+  background: radial-gradient(90% 70% at 12% 0, #2b3a86, #141c4b 48%, #0a0f2c);
+}
+.cv :is(h2, h3, h4) {
+  font-family: "Mona Sans", var(--font-display);
+  text-wrap: balance;
+}
+.cv p {
+  text-wrap: pretty;
+}
+.cvSheet {
+  display: grid;
+  grid-template-columns: minmax(0, 1.72fr) minmax(0, 1fr);
+  gap: 0 clamp(24px, 3cqw, 48px);
+  padding: clamp(26px, 3.8cqw, 62px);
+  border-radius: 3px;
+  color: var(--ink);
+  background: linear-gradient(168deg, #fffefb, #f6f3ec);
+  box-shadow: 0 1px 2px #0005, 0 14px 30px -8px #0007, 0 50px 90px -30px #000b;
+}
+.cvSheet header {
+  grid-column: 1 / -1;
+  padding-bottom: 20px;
+  margin-bottom: 22px;
+  border-bottom: 3px solid var(--ink);
+}
+.cvSheet h2 {
+  font-size: clamp(46px, 8.1cqw, 104px);
+  font-weight: 840;
+  font-stretch: 78%;
+  line-height: 0.88;
+  letter-spacing: -0.025em;
+}
+.cvRole {
+  margin-top: 12px;
+  font-size: 1.3em;
+  font-weight: 560;
+}
+.cvWhere {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 20px;
+  margin-top: 6px;
+  color: var(--soft);
+}
+.cvWhere a {
+  text-decoration: underline;
+  text-decoration-color: #10162a4d;
+  text-underline-offset: 0.25em;
+}
+.cvLead {
+  font-size: 1.16em;
+  line-height: 1.45;
+}
+.cvSheet h3 {
+  margin: 26px 0 4px;
+  font-size: 21px;
+  font-weight: 780;
+  font-stretch: 84%;
+  line-height: 1.1;
+}
+.cvAside section:first-child h3 {
+  margin-top: 0;
+}
+.cvSheet h4 {
+  font-size: 1.14em;
+  font-weight: 700;
+  line-height: 1.25;
+}
+.cvItem {
+  padding: 12px 0 10px;
+  border-top: 1px solid #10162a2b;
+}
+.cvMeta,
+.cvStack,
+.cvHint,
+.cvSmall p {
+  color: var(--soft);
+}
+.cvItem ul {
+  margin-top: 6px;
+  padding-left: 1.05em;
+  list-style: disc;
+}
+.cvItem li + li {
+  margin-top: 4px;
+}
+.cvStack {
+  margin-top: 6px;
+  font-size: 0.94em;
+}
+.cvLinks {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 18px;
+}
+.cvLinks > * {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-height: 36px;
+  font-weight: 620;
+  color: #0b3fd8;
+  text-decoration: underline;
+  text-underline-offset: 0.25em;
+}
+.cvSmall {
+  padding: 9px 0;
+  border-top: 1px solid #10162a2b;
+}
+.cvSmall h4 {
+  font-size: 1em;
+}
+.cvSkills > div {
+  padding: 8px 0;
+  border-top: 1px solid #10162a2b;
+}
+.cvHint {
+  margin-bottom: 8px;
+}
+.cvSkills dt {
+  font-weight: 700;
+}
+.cvSkills dd {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 12px;
+}
+.cvSkills button {
+  min-height: 28px;
+  text-align: left;
+  text-decoration: underline;
+  text-decoration-color: transparent;
+  text-underline-offset: 0.25em;
+  transition: text-decoration-color 0.15s;
+}
+.cvSkills button:hover {
+  text-decoration-color: currentColor;
+}
+.cvSkills [aria-pressed="true"] {
+  font-weight: 700;
+}
+/* One stroke of a highlighter: uneven ends, drawn left to right. */
+.cv mark {
+  padding: 0.06em 0.16em;
+  margin: 0 -0.16em;
+  border-radius: 0.5em 0.18em 0.42em 0.2em;
+  color: inherit;
+  background: linear-gradient(100deg, #ffb27acc, var(--pen) 12%, #ffc493 88%, #ffb27acc) 0 / 100% 100% no-repeat;
+  -webkit-box-decoration-break: clone;
+  box-decoration-break: clone;
+  animation: stroke 0.42s var(--wait, 0ms) cubic-bezier(0.3, 0.7, 0.3, 1) backwards;
+}
+@keyframes stroke {
+  from { background-size: 0 100%; }
+}
+.cvDesk {
+  position: sticky;
+  top: clamp(20px, 2.8cqw, 44px);
+}
+.cvActions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 20px;
+  margin-bottom: 30px;
+}
+.cvActions .plain {
+  color: #fff;
+}
+.cvMatch h3 {
+  font-size: clamp(27px, 2.9cqw, 38px);
+  font-weight: 800;
+  font-stretch: 80%;
+  line-height: 1;
+  letter-spacing: -0.01em;
+}
+.cvMatch p {
+  margin-top: 10px;
+  color: #cdd7ff;
+}
+.cvMatch textarea {
+  display: block;
+  width: 100%;
+  margin-top: 16px;
+  padding: 13px 15px;
+  resize: vertical;
+  border: 1px solid #93a6ff73;
+  border-radius: 10px;
+  color: #fff;
+  background: #060a22b3;
+}
+.cvMatch textarea::placeholder {
+  color: #a9b7ee;
+}
+.cvSamples {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 7px;
+  margin-top: 11px;
+}
+.cvSamples button {
+  min-height: 38px;
+  padding: 0 12px;
+  border: 1px solid #93a6ff73;
+  border-radius: 10px;
+  transition: background 0.2s, color 0.2s;
+}
+.cvSamples button:hover {
+  background: #ffffff1f;
+}
+.cvSamples button[aria-pressed="true"] {
+  border-color: var(--pen);
+  color: #2b1300;
+  background: var(--pen);
+}
+.cvSamples .clear {
+  border-color: transparent;
+  text-decoration: underline;
+  text-underline-offset: 0.3em;
+}
+.cvMatch .cvResult {
+  margin-top: 22px;
+  color: #fff;
+}
+.cvResult b {
+  display: block;
+  font-family: "Mona Sans", var(--font-display);
+  font-size: 52px;
+  font-weight: 820;
+  font-stretch: 78%;
+  line-height: 1;
+}
+.cvMeter {
+  display: flex;
+  gap: 3px;
+  margin-top: 12px;
+}
+.cvMeter i {
+  flex: 1;
+  height: 7px;
+  border-radius: 2px;
+  background: #ffffff33;
+}
+.cvMeter .on {
+  background: var(--pen);
+}
+.cvEvidence {
+  margin-top: 14px;
+}
+.cvEvidence button {
+  display: block;
+  width: 100%;
+  padding: 9px 0;
+  border-top: 1px solid #93a6ff47;
+  text-align: left;
+}
+.cvEvidence b,
+.cvEvidence span {
+  display: block;
+}
+.cvEvidence span {
+  color: #cdd7ff;
+  font-size: 0.94em;
+}
+.cvEvidence button:is(:hover, [aria-pressed="true"]) b {
+  color: var(--pen);
+}
+.cvMatch .cvLack {
+  padding-top: 10px;
+  border-top: 1px solid #93a6ff47;
+}
+.cvProof {
+  color: #cdd7ff;
+}
+.cvProof.on {
+  position: sticky;
+  bottom: 12px;
+  z-index: 2;
+  margin-top: 18px;
+  padding: 12px 15px;
+  border-radius: 10px;
+  color: #2b1300;
+  background: var(--pen);
+}
+/* Narrow windows and phones: the page comes first in reading order, the pen stays within reach. */
+@container (max-width: 860px) {
+  .cv {
+    display: block;
+    padding: 12px;
+  }
+  .cvDesk {
+    position: static;
+    padding: 30px 10px 20px;
+  }
+}
+@container (max-width: 560px) {
+  .cvSheet {
+    display: block;
+    padding: 26px 20px 30px;
+  }
+  .cvAside section:first-child h3 {
+    margin-top: 26px;
+  }
+  .cvLinks > *,
+  .cvSkills button {
+    min-height: 44px;
+  }
+}
