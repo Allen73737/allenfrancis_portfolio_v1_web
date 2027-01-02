@@ -4,7 +4,7 @@ import { makeBuddy, need, prepare, room } from "./sets";
 /** The robot alone in the AllenOS studio: the same model the film uses, lit like a product shot. */
 export async function pose(renderer: T.WebGLRenderer) {
   await prepare(renderer);
-  await need("plastic", "leather", "room-day");
+  await need("plastic", "leather", "smudge", "brushed", "room-day");
   renderer.shadowMap.enabled = true;
   renderer.shadowMap.type = T.PCFShadowMap;
   renderer.toneMapping = T.NeutralToneMapping;

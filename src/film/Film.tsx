@@ -140,6 +140,7 @@ const credits: [string, string[]][] = [
   ["Filmed on location in", ["Palakkad", "Vazhakulam", "Muvattupuzha"]],
   ["Picture", ["React", "Three.js", "anime.js", "Lenis"]],
   ["Locations and props", ["Poly Haven"]],
+  ["Casting", ["MakeHuman"]],
   ["Recorded sound", ["BigSoundBank"]],
   ["Oranges", ["Handled with care"]],
 ];

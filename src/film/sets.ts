@@ -490,15 +490,18 @@ function tileUp(geometry: T.BufferGeometry, x: number, y: number) {
 export function makeBuddy() {
   const group = new T.Group(),
     head = new T.Group();
-  const cream = gloss(CREAM, 0.24),
-    blue = gloss(BLUE, 0.16),
+  // Moulded plastic from another decade: matte, finely grained and a little yellowed.
+  const cream = gloss("#e9dcc0", 0.43),
+    blue = gloss("#1a44d6", 0.4),
+    rubber = gloss("#15161b", 0.7),
     steel = gloss("#dfe4ee", 0.14, 0.95);
-  const leather = surface(new T.MeshStandardMaterial({ color: "#0d3ecb", roughness: 0.58 }), "leather", 1.3, 3);
+  const leather = surface(new T.MeshStandardMaterial({ color: "#0d3ecb", roughness: 0.62 }), "leather", 1.9, 3);
+  leather.color.set("#16255e");
   group.add(head);
   head.position.y = 2.05;
   box(head, [2.5, 2.2, 1.75], [0, 0, 0], 0.46, cream);
   box(head, [2.08, 1.72, 0.3], [0, 0.02, 0.82], 0.15, gloss("#d8cfbf", 0.4));
-  box(head, [1.86, 1.5, 0.3], [0, 0.02, 0.88], 0.15, blue);
+  box(head, [1.86, 1.5, 0.3], [0, 0.02, 0.88], 0.15, rubber);
   // The tube behind the glass: brighter in the middle, with faint scanlines.
   const tube = canvas(512, 420),
     shine = tube.ctx.createRadialGradient(256, 190, 20, 256, 210, 330);
@@ -507,12 +510,43 @@ export function makeBuddy() {
   tube.ctx.fillRect(0, 0, 512, 420);
   tube.ctx.fillStyle = "rgba(0,8,60,.16)";
   for (let y = 0; y < 420; y += 5) tube.ctx.fillRect(0, y, 512, 2);
-  const glass = new T.Mesh(
-    new T.PlaneGeometry(1.66, 1.3),
-    new T.MeshPhysicalMaterial({ map: tube.texture, emissiveMap: tube.texture, emissive: "#ffffff", emissiveIntensity: 0.35, roughness: 0.32, clearcoat: 1, clearcoatRoughness: 0.04 }),
+  // A picture tube bulges, and its corners are round.
+  const bulge = (w: number, h: number, depth: number) => {
+    const shape = new T.PlaneGeometry(w, h, 28, 22),
+      at = shape.attributes.position;
+    for (let i = 0; i < at.count; i++) {
+      const u = (at.getX(i) / w) * 2, v = (at.getY(i) / h) * 2,
+        k = Math.max(1, (Math.abs(u) ** 9 + Math.abs(v) ** 9) ** (1 / 9));
+      at.setXYZ(i, ((u / k) * w) / 2, ((v / k) * h) / 2, depth * (1 - (u * u) / k / k * 0.5 - (v * v) / k / k * 0.5));
+    }
+    shape.computeVertexNormals();
+    return shape;
+  };
+  const screen = new T.Mesh(
+    bulge(1.68, 1.32, 0.012),
+    new T.MeshStandardMaterial({ map: tube.texture, emissiveMap: tube.texture, emissive: "#ffffff", emissiveIntensity: 0.45, roughness: 0.6 }),
   );
-  glass.position.set(0, 0.02, 1.032);
-  head.add(glass);
+  screen.position.set(0, 0.02, 1.031);
+  // The glass in front only adds what it reflects: the window, the lamp, whoever is standing there.
+  const glass = new T.Mesh(bulge(1.68, 1.32, 0.058), new T.MeshStandardMaterial({ color: "#000000", roughness: 0.07, envMap: room("day"), envMapIntensity: 1.5, transparent: true, blending: T.AdditiveBlending, depthWrite: false }));
+  glass.position.set(0, 0.02, 1.034);
+  glass.renderOrder = 3;
+  head.add(screen, glass);
+  // Years of dust sit where the tube meets its frame, and shade gathers in the recess.
+  const grime = canvas(512, 424);
+  grime.ctx.filter = "blur(9px)";
+  grime.ctx.strokeStyle = "rgba(28,18,8,.75)";
+  grime.ctx.lineWidth = 15;
+  grime.ctx.beginPath(); grime.ctx.roundRect(28, 30, 456, 364, 40); grime.ctx.stroke();
+  const dirt = new T.Mesh(new T.PlaneGeometry(2.05, 1.7), new T.MeshBasicMaterial({ map: grime.texture, transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -1 }));
+  dirt.position.set(0, 0.02, 0.9715);
+  head.add(dirt);
+  // The maker's plate.
+  const plate = label("AllenOS", 0.34, "#3a3226", 150);
+  plate.position.set(-0.68, -0.797, 0.9745);
+  const model = label("MODEL AF-01", 0.3, "#6b604c", 92);
+  model.position.set(0.42, -0.797, 0.9745);
+  head.add(plate, model);
   // Moulding seam, cooling slots, screws and a power light.
   const seam = box(head, [2.5, 2.2, 1.75], [0, 0, 0], 0.46, gloss("#a89f8d", 0.7));
   seam.scale.set(1.005, 1.005, 0.012);
@@ -527,6 +561,12 @@ export function makeBuddy() {
       screw.rotation.x = Math.PI / 2;
       screw.position.set(x, y, 0.968);
       head.add(screw);
+      for (const turn of [0.5, 0.5 + Math.PI / 2]) {
+        const cross = new T.Mesh(new T.BoxGeometry(0.042, 0.009, 0.004), rubber);
+        cross.position.set(x, y, 0.978);
+        cross.rotation.z = turn + x;
+        head.add(cross);
+      }
     }
   const lamp = new T.Mesh(new T.SphereGeometry(0.028, 12, 8), new T.MeshBasicMaterial({ color: SPARK }));
   lamp.position.set(0.8, -0.79, 0.972);
@@ -546,31 +586,75 @@ export function makeBuddy() {
   smile.rotation.z = Math.PI;
   smile.position.y = -0.24;
   face.add(smile);
-  const band = new T.Mesh(new T.TorusGeometry(1.42, 0.15, 18, 56, Math.PI), blue);
-  band.position.y = 0.06;
-  band.scale.y = 1.03;
-  head.add(band);
+  // Spring steel under a stitched leather cushion, like a pair that has been worn for years.
+  const strap = (radius: number, width: number, thick: number, from: number, to: number) => {
+    const shape = new T.Shape();
+    shape.absarc(0, 0, radius + thick / 2, from, to, false);
+    shape.absarc(0, 0, radius - thick / 2, to, from, true);
+    const g = new T.ExtrudeGeometry(shape, { depth: width, bevelEnabled: true, bevelSize: thick * 0.35, bevelThickness: thick * 0.35, bevelSegments: 4, curveSegments: 56 });
+    return g.translate(0, 0, -width / 2);
+  };
+  const steelBand = new T.Mesh(strap(1.45, 0.16, 0.03, 0.02, Math.PI - 0.02), steel),
+    cushion = new T.Mesh(strap(1.41, 0.3, 0.12, 0.42, Math.PI - 0.42), leather);
+  tileUp(cushion.geometry as T.ExtrudeGeometry, 1.4, 1.4);
+  steelBand.position.y = cushion.position.y = 0.06;
+  head.add(steelBand, cushion);
+  const thread = new T.InstancedMesh(new T.CapsuleGeometry(0.008, 0.034, 3, 6), gloss("#e8dcc4", 0.6), 104);
+  for (let i = 0; i < 104; i++) {
+    const a = 0.47 + ((i % 52) / 51) * (Math.PI - 0.94);
+    thread.setMatrixAt(i, new T.Matrix4().makeRotationZ(a).setPosition(Math.cos(a) * 1.512, Math.sin(a) * 1.512 + 0.06, i < 52 ? 0.125 : -0.125));
+  }
+  head.add(thread);
+  // Fine holes over the drivers.
+  const holes = canvas(256, 256);
+  holes.ctx.fillStyle = "#fff"; holes.ctx.fillRect(0, 0, 256, 256);
+  holes.ctx.fillStyle = "#101010";
+  for (let y = 0; y < 22; y++) for (let x = 0; x < 22; x++) {
+    const px = x * 12 + (y % 2) * 6, py = y * 12;
+    if (Math.hypot(px - 128, py - 128) < 104) { holes.ctx.beginPath(); holes.ctx.arc(px, py, 3.4, 0, TAU); holes.ctx.fill(); }
+  }
   for (const side of [-1, 1]) {
-    const cup = new T.Mesh(new T.CylinderGeometry(0.66, 0.6, 0.36, 40), blue);
-    cup.rotation.z = (Math.PI / 2) * -side;
-    cup.position.set(side * 1.5, -0.05, 0);
-    const pad = new T.Mesh(new T.TorusGeometry(0.5, 0.19, 16, 40), leather);
+    const turned = <M extends T.Mesh>(mesh: M, x: number) => {
+      mesh.rotation.z = (Math.PI / 2) * -side;
+      mesh.position.set(side * x, -0.05, 0);
+      head.add(mesh);
+      return mesh;
+    };
+    turned(new T.Mesh(new T.LatheGeometry([[0, 0], [0.58, 0], [0.655, 0.05], [0.67, 0.12], [0.67, 0.2], [0.655, 0.215], [0.655, 0.235], [0.67, 0.25], [0.66, 0.31], [0.62, 0.35], [0.46, 0.37], [0.44, 0.355], [0, 0.355]].map(([x, y]) => new T.Vector2(x, y)), 56), blue), 1.33);
+    const pad = new T.Mesh(new T.TorusGeometry(0.5, 0.19, 18, 48), leather);
     pad.rotation.y = Math.PI / 2;
-    pad.position.set(side * 1.32, -0.05, 0);
-    const plate = new T.Mesh(new T.CylinderGeometry(0.36, 0.42, 0.1, 36), cream);
-    plate.rotation.z = (Math.PI / 2) * -side;
-    plate.position.set(side * 1.71, -0.05, 0);
-    head.add(cup, pad, plate);
+    pad.position.set(side * 1.3, -0.05, 0);
+    head.add(pad);
+    turned(new T.Mesh(new T.TorusGeometry(0.44, 0.018, 10, 56), steel), 1.695).rotation.set(0, Math.PI / 2, 0);
+    const grille = new T.Mesh(new T.CircleGeometry(0.43, 48), new T.MeshStandardMaterial({ map: holes.texture, color: "#b9bfcc", metalness: 0.9, roughness: 0.42 }));
+    grille.rotation.y = (Math.PI / 2) * side;
+    grille.position.set(side * 1.69, -0.05, 0);
+    head.add(grille);
+    // The steel arm that lets each cup slide on the band.
+    const tilt = 0.33,
+      out = (radius: number, along = 0) => V(side * (Math.cos(tilt) * radius - Math.sin(tilt) * along), Math.sin(tilt) * radius + Math.cos(tilt) * along + 0.06, 0);
+    const arm = box(head, [0.035, 0.66, 0.15], [0, 0, 0], 0.014, steel);
+    arm.position.copy(out(1.475));
+    arm.rotation.z = side * tilt;
+    for (const along of [-0.02, 0.22]) {
+      const rivet = new T.Mesh(new T.SphereGeometry(0.03, 12, 8), steel);
+      rivet.position.copy(out(1.488, along));
+      head.add(rivet);
+    }
   }
   const foot = new T.Mesh(new T.CylinderGeometry(0.42, 0.62, 0.3, 36), steel);
   foot.position.y = 0.82;
-  group.add(foot);
+  const collar = new T.Mesh(new T.CylinderGeometry(0.44, 0.44, 0.07, 36), rubber),
+    skirt = new T.Mesh(new T.CylinderGeometry(0.64, 0.66, 0.05, 48), rubber);
+  collar.position.y = 0.985;
+  skirt.position.y = 0.655;
+  group.add(foot, collar, skirt);
   const board = new T.Group();
   board.position.set(0, 0.34, 1.35);
   board.rotation.x = 0.1;
   group.add(board);
   box(board, [3.5, 0.24, 1.35], [0, 0, 0], 0.11, cream);
-  const keys = new T.InstancedMesh(capGeometry(0.23, 0.15, 0.23), gloss("#ffffff", 0.35), 52);
+  const keys = new T.InstancedMesh(capGeometry(0.23, 0.15, 0.23), gloss("#ffffff", 0.45), 52);
   const m = new T.Matrix4();
   for (let i = 0; i < 52; i++) {
     const c = i % 13,
@@ -579,6 +663,21 @@ export function makeBuddy() {
     keys.setColorAt(i, new T.Color(c > 9 && r > 1 ? BLUE : i === 0 ? ORANGE : "#fffaf0"));
   }
   board.add(keys);
+  // What is printed on the keys.
+  const print = canvas(1664, 560);
+  print.ctx.textAlign = "center"; print.ctx.textBaseline = "middle";
+  "esc,1,2,3,4,5,6,7,8,9,0,-,del|tab,Q,W,E,R,T,Y,U,I,O,P,[,]|caps,A,S,D,F,G,H,J,K,L,;,',ret|shift,Z,X,C,V,B,N,M,?,↑,←,↓,→".split("|").forEach((row, r) =>
+    row.split(",").forEach((name, c) => {
+      print.ctx.font = `700 ${name.length > 1 ? 27 : 46}px "Mona Sans", sans-serif`;
+      print.ctx.fillStyle = (c > 9 && r > 1) || !(c + r) ? "#ffffff" : "#4a4336";
+      print.ctx.fillText(name, 64 + c * 128, 70 + r * 140);
+    }),
+  );
+  print.texture.anisotropy = 8;
+  const legends = new T.Mesh(new T.PlaneGeometry(13 * 0.25, 4 * 0.28), new T.MeshStandardMaterial({ map: print.texture, transparent: true, depthWrite: false, roughness: 0.6, polygonOffset: true, polygonOffsetFactor: -4, polygonOffsetUnits: -4 }));
+  legends.rotation.x = -Math.PI / 2;
+  legends.position.set(0, 0.259, 0);
+  board.add(legends);
   const coil = new T.CatmullRomCurve3(
     Array.from({ length: 90 }, (_, i) => {
       const k = i / 89,
@@ -587,7 +686,7 @@ export function makeBuddy() {
     }),
   );
   board.add(new T.Mesh(new T.TubeGeometry(coil, 420, 0.04, 6), blue));
-  fuse(group, true, [...eyes, smile]);
+  fuse(group, true, [...eyes, smile, glass]);
   return {
     group,
     head,
@@ -700,22 +799,24 @@ const SKELETON: [string, string | null][] = [
   ["hips", null], ["torso", "hips"], ["head", "torso"], ["armL", "torso"], ["foreL", "armL"], ["armR", "torso"], ["foreR", "armR"],
   ["legL", "hips"], ["shinL", "legL"], ["footL", "shinL"], ["legR", "hips"], ["shinR", "legR"], ["footR", "shinR"],
 ];
-type Body = { flesh: T.BufferGeometry; cloth: T.BufferGeometry; parts: [string, number][][]; joints: Record<string, [number, number, number]> };
+/** What a runner is made of: each part has its own surface. */
+const PARTS = { skin: ["skin"], kit: ["shirt", "shorts"], bib: ["bib", "back"], crop: ["crop"], swept: ["swept"], shoe: ["shoe"], brow: ["brow"], eye: ["eye"] };
+type Part = { shape: T.BufferGeometry; sizes: [string, number][] };
+type Body = Record<keyof typeof PARTS, Part> & { joints: Record<string, [number, number, number]> };
 let body: Body | null = null;
 function human(): Body {
   if (body) return body;
   const model = props.get("runner")!;
   model.updateMatrixWorld(true);
-  const gather = (names: string[]) => {
+  const gather = (names: string[]): Part => {
     const list: T.BufferGeometry[] = [], sizes: [string, number][] = [];
     for (const name of names) {
       const mesh = model.getObjectByName(name) as T.Mesh,
         g = new T.BufferGeometry();
       // Packed integers become plain numbers, so the joints and the skin share one space.
       for (const [key, size] of [["position", 3], ["normal", 3], ["color", 3], ["uv", 2], ["skinIndex", 4], ["skinWeight", 4]] as const) {
-        const from = mesh.geometry.getAttribute(key);
-        if (!from) continue;
-        const data = new (key === "skinIndex" ? Uint16Array : Float32Array)(from.count * size);
+        const from = mesh.geometry.getAttribute(key),
+          data = new (key === "skinIndex" ? Uint16Array : Float32Array)(from.count * size);
         for (let i = 0; i < from.count; i++) for (let k = 0; k < size; k++) data[i * size + k] = from.getComponent(i, k);
         g.setAttribute(key, new T.BufferAttribute(data, size));
       }
@@ -724,36 +825,98 @@ function human(): Body {
       sizes.push([name, g.attributes.position.count]);
       list.push(g);
     }
-    return [mergeGeometries(list), sizes] as const;
+    return { shape: mergeGeometries(list), sizes };
   };
-  const [flesh, one] = gather(["skin", "hair", "shoe", "sole", "sock", "eyel", "eyer"]),
-    [cloth, two] = gather(["shirt", "shorts"]);
-  return (body = { flesh, cloth, parts: [one, two], joints: model.userData.joints });
+  const made = { joints: model.userData.joints } as Body;
+  for (const key in PARTS) made[key as keyof typeof PARTS] = gather(PARTS[key as keyof typeof PARTS]);
+  return (body = made);
 }
-/** The same body in someone's own colours. */
-function dressed(from: T.BufferGeometry, parts: [string, number][], tint: Record<string, T.ColorRepresentation>, office = false) {
+/** The average of the skin photograph. Dividing by it turns a wanted colour into a tint. */
+const SKIN = [0.686, 0.332, 0.205];
+/** The same part in someone's own colours. */
+function dressed({ shape, sizes }: Part, tint: Record<string, T.Color>, sleeve?: T.Color) {
   const g = new T.BufferGeometry();
-  for (const key in from.attributes) g.setAttribute(key, key === "color" ? from.attributes.color.clone() : from.attributes[key]);
-  g.setIndex(from.index);
+  for (const key in shape.attributes) g.setAttribute(key, key === "color" ? shape.attributes.color.clone() : shape.attributes[key]);
+  g.setIndex(shape.index);
   let at = 0;
-  const c = new T.Color(), paint = g.attributes.color as T.BufferAttribute;
-  for (const [name, count] of parts) {
-    c.set(tint[name] ?? "#ffffff");
+  const paint = g.attributes.color as T.BufferAttribute, { position, skinIndex } = shape.attributes;
+  for (const [name, count] of sizes)
     for (const end = at + count; at < end; at++) {
-      if (office && name !== "hair" && name !== "shoe") {
+      let c = tint[name];
+      if (sleeve && name === "skin") {
         // Long sleeves and trousers: the cloth ends at the wrist and the ankle.
-        const joint = SKELETON[from.attributes.skinIndex.getX(at)][0],
-          y = from.attributes.position.getY(at);
-        if (/leg|shin|foot|hips/.test(joint)) { paint.setXYZ(at, 0.012, 0.014, 0.03); continue; }
-        if ((/arm|fore/.test(joint) && y > 0.92) || (joint === "torso" && name === "skin" && (y < 1.4 || (y < 1.5 && Math.abs(from.attributes.position.getZ(at)) > 0.085)))) { c.set(tint.sleeve); paint.setXYZ(at, c.r, c.g, c.b); c.set(tint[name] ?? "#ffffff"); continue; }
+        const joint = SKELETON[skinIndex.getX(at)][0],
+          y = position.getY(at);
+        if (/leg|shin|foot|hips/.test(joint)) c = tint.trousers;
+        else if ((/arm|fore/.test(joint) && y > 0.92) || (joint === "torso" && (y < 1.4 || (y < 1.5 && Math.abs(position.getZ(at)) > 0.085)))) c = sleeve;
       }
       paint.setXYZ(at, paint.getX(at) * c.r, paint.getY(at) * c.g, paint.getZ(at) * c.b);
     }
-  }
   return g;
 }
-function makeRunner(shirt: string, shoe: string = ORANGE, tone = "#a5694a", office = false, hair = "#120d0b") {
-  const { flesh, cloth, parts, joints } = human(),
+const photo = (name: string) => {
+  const t = tile(name);
+  t.colorSpace = T.SRGBColorSpace;
+  return t;
+};
+/** The kit laid flat: half way round the body across, hem to shoulder upwards. Plain for the office. */
+function kitFor(cloth: T.Color, office?: boolean) {
+  const { ctx, texture } = canvas(256, 512),
+    base = cloth.getStyle(),
+    light = cloth.r + cloth.g + cloth.b > 1.6,
+    trim = light ? BLUE : "#f2f4fa",
+    // Metres above the ground, as a row of the picture.
+    row = (y: number) => 512 * (1 - (y - 0.7) / 0.85),
+    fill = (color: string, x: number, top: number, w: number, bottom: number) => { ctx.fillStyle = color; ctx.fillRect(x, row(top), w, row(bottom) - row(top)); };
+  fill(base, 0, 1.55, 256, 0.7);
+  fill(office ? "#070810" : light ? "#16204a" : cloth.clone().multiplyScalar(0.3).getStyle(), 0, 1.078, 256, 0.7);
+  if (!office) {
+    fill(trim, 120, 1.36, 15, 0.7);
+    fill(ORANGE, 135, 1.36, 5, 0.7);
+    fill(trim, 0, 0.752, 256, 0.738);
+    // The seam where the singlet is tucked in.
+    fill("rgba(0,0,0,.35)", 0, 1.084, 256, 1.076);
+  }
+  texture.anisotropy = 8;
+  texture.repeat.set(1 / 0.44, 1 / 0.85);
+  texture.offset.set(0, -0.7 / 0.85);
+  return texture;
+}
+let creases: T.Texture | null = null;
+const folds = () => {
+  if (creases) return creases;
+  creases = tile("folds").clone();
+  creases.repeat.set(2.6, 2.6);
+  creases.needsUpdate = true;
+  return creases;
+};
+/** A race number, pinned at the corners and creased by the chest under it. */
+function bibFor(number: number) {
+  const { ctx, texture } = canvas(512, 416);
+  ctx.fillStyle = "#f4f3ee";
+  ctx.fillRect(0, 0, 512, 416);
+  ctx.fillStyle = BLUE;
+  ctx.fillRect(0, 0, 512, 92);
+  ctx.textAlign = "center";
+  ctx.textBaseline = "middle";
+  ctx.fontStretch = "condensed";
+  ctx.fillStyle = "#fff";
+  ctx.font = '800 58px "Mona Sans", sans-serif';
+  ctx.fillText("4×100 RELAY", 256, 50);
+  ctx.fillStyle = "#11131c";
+  ctx.font = '900 300px "Mona Sans", sans-serif';
+  ctx.fillText(String(number), 256, 262, 470);
+  for (const x of [22, 490]) for (const y of [20, 396]) {
+    ctx.fillStyle = "#6d7078"; ctx.beginPath(); ctx.arc(x, y, 7, 0, TAU); ctx.fill();
+    ctx.fillStyle = "#d9dbe0"; ctx.beginPath(); ctx.arc(x - 2, y - 2, 4, 0, TAU); ctx.fill();
+  }
+  texture.anisotropy = 8;
+  return texture;
+}
+type Look = { shirt: string; shoe?: string; tone?: string; hair?: "crop" | "swept"; dye?: string; number?: number; office?: boolean };
+function makeRunner({ shirt, shoe = ORANGE, tone = "#d89c7d", hair = "crop", dye = "#ffffff", number, office }: Look) {
+  const parts = human(),
+    { joints } = parts,
     group = new T.Group(),
     size = 1.14;
   const bones: Record<string, T.Bone> = {};
@@ -765,19 +928,29 @@ function makeRunner(shirt: string, shoe: string = ORANGE, tone = "#a5694a", offi
   }
   group.updateMatrixWorld(true);
   const skeleton = new T.Skeleton(SKELETON.map(([name]) => bones[name]));
-  const skin = new T.MeshStandardMaterial({ vertexColors: true, roughness: 0.5 }),
-    kit = surface(new T.MeshStandardMaterial({ vertexColors: true, roughness: 0.72, side: T.DoubleSide }), "weave", 0.6, 22);
-  const dark = office ? new T.Color(0.012, 0.014, 0.03) : new T.Color(shirt).multiplyScalar(0.42);
-  for (const [geometry, material] of [
-    [dressed(flesh, parts[0], { skin: tone, hair, shoe, sleeve: shirt }, office), skin],
-    [dressed(cloth, parts[1], { shirt, shorts: dark }), kit],
-  ] as const) {
-    const mesh = new T.SkinnedMesh(geometry, material);
+  const over = (c: T.ColorRepresentation) => {
+    const k = new T.Color(c);
+    return k.setRGB(k.r / SKIN[0], k.g / SKIN[1], k.b / SKIN[2]);
+  };
+  const plain = new T.Color("#ffffff"),
+    cloth = new T.Color(shirt),
+    navy = new T.Color(0.012, 0.014, 0.03);
+  const strands = { roughness: 0.62, alphaTest: 0.4, alphaToCoverage: true, side: T.DoubleSide } as const;
+  const wear = (key: keyof typeof PARTS, material: T.MeshStandardMaterial, tint: Record<string, T.Color>, sleeve?: T.Color) => {
+    material.vertexColors = true;
+    const mesh = new T.SkinnedMesh(dressed(parts[key], tint, sleeve), material);
     mesh.frustumCulled = false;
-    mesh.castShadow = mesh.receiveShadow = true;
+    mesh.castShadow = mesh.receiveShadow = key !== "brow" && key !== "eye";
     group.add(mesh);
     mesh.bind(skeleton, new T.Matrix4());
-  }
+  };
+  wear("skin", new T.MeshStandardMaterial({ map: photo("skin"), normalMap: tile("skin_n"), roughness: 0.56 }), { skin: over(tone), trousers: over(navy) }, office ? over(shirt) : undefined);
+  wear("kit", new T.MeshStandardMaterial({ map: kitFor(cloth, office), normalMap: folds(), normalScale: new T.Vector2(1.1, 1.1), roughness: 0.74, side: T.DoubleSide }), { shirt: plain, shorts: plain });
+  wear("shoe", new T.MeshStandardMaterial({ map: photo("shoe"), roughness: 0.6 }), { shoe: new T.Color(shoe) });
+  wear(hair, new T.MeshStandardMaterial({ map: photo(hair === "crop" ? "hair_a" : "hair_b"), ...strands }), { [hair]: new T.Color(dye).multiplyScalar(hair === "crop" ? 1 : 2.2) });
+  wear("brow", new T.MeshStandardMaterial({ map: photo("brow"), transparent: true, depthWrite: false, roughness: 0.8, polygonOffset: true, polygonOffsetFactor: -2 }), { brow: new T.Color(dye).multiplyScalar(0.8) });
+  wear("eye", new T.MeshStandardMaterial({ map: photo("iris"), roughness: 0.08 }), { eye: plain });
+  if (number) wear("bib", new T.MeshStandardMaterial({ map: bibFor(number), roughness: 0.7, side: T.DoubleSide }), { bib: plain, back: plain });
   group.scale.setScalar(size);
   const hand = new T.Object3D();
   hand.position.set(...(joints.handR.map((v, i) => v - joints.foreR[i]) as [number, number, number]));
@@ -1501,7 +1674,7 @@ function corridor(): FilmSet {
     const sign = label(name, 4.4, "#ffffff", 140);
     sign.position.set(0, 3.25, 0.12);
     g.add(sign);
-    const person = makeRunner([BLUE, "#7c4dff", "#eef1ff"][i], "#15182c", ["#a5694a", "#b87a58", "#8f5a40"][i], true);
+    const person = makeRunner({ shirt: [BLUE, "#7c4dff", "#eef1ff"][i], shoe: "#20232e", tone: ["#a5694a", "#b87a58", "#8f5a40"][i], hair: i === 1 ? "swept" : "crop", dye: ["#3a2c26", "#40302a", "#2c2220"][i], office: true });
     person.pose(0, 0);
     person.group.position.set(i % 2 ? -2.2 : 2.2, 0, -1.8);
     person.group.rotation.y = i % 2 ? -0.9 : -2.2;
@@ -1806,8 +1979,8 @@ function track(): FilmSet {
   const scene = new T.Scene(),
     lens = camera(44);
   // A real stadium. The pitch in the photograph carries on from the grass laid beside the lanes.
-  visit(scene, "stadium", { light: 0.95, dim: 0.5, tint: "#f0f2ff" });
-  const sun = new T.DirectionalLight("#fff0d8", 2.3);
+  visit(scene, "stadium", { light: 0.3, dim: 0.5, tint: "#f0f2ff" });
+  const sun = new T.DirectionalLight("#fff0d8", 4.4);
   const fill = new T.DirectionalLight("#bcd4ff", 0.6);
   fill.position.set(-8, 7, 12);
   scene.add(sun, fill, sun.target);
@@ -1859,7 +2032,11 @@ function track(): FilmSet {
     scene.add(text);
   });
   const team = ["#1252ff", "#f3ecdf", "#4b2bd6", "#08154d"].map((c, i) => {
-    const r = makeRunner(c, [ORANGE, "#f2f4f7", "#f2f4f7", ORANGE][i], ["#f3c9ad", "#efc0a2", "#f6d2ba", "#ecbb9b"][i], false, ["#3a2416", "#8a5f33", "#24160e", "#5b3a20"][i]),
+    const r = makeRunner({
+        shirt: c, number: i + 1,
+        shoe: "#ffffff", tone: ["#d69b7d", "#cf9174", "#daa488", "#cc8d70"][i],
+        hair: i % 2 ? "swept" : "crop", dye: ["#a08878", "#8a6547", "#e0c090", "#4a3a32"][i],
+      }),
       shadow = shade(1.9, 0.6);
     shadow.position.y = 0.03;
     r.group.add(shadow);
@@ -1915,7 +2092,7 @@ function track(): FilmSet {
       const won = ramp(s, 0.72, 0.84),
         cx = Math.min(u, 4.1) * LEG;
       const swing = Math.sin(Math.max(0, u) * 1.5) * 0.5,
-        d = (tall ? 9.5 : 7.2) - won * 1.2;
+        d = (tall ? 8.2 : 5.9) - won * 1.2;
       lens.position.set(cx + 1.2 + swing * 3.4 + f.mx * 0.4, 1.35 + swing * 0.5 + f.my * 0.25 + ramp(s, -1, 0) * 0.3 + ramp(s, 1, 2) * 5, d + ramp(s, -1, 0) * -0.6 + 0.6);
       lens.lookAt(cx + 0.9, mix(1.45, 1.9, won), 0);
       // The sun travels with the runners, so their shadows stay sharp.
@@ -1947,6 +2124,7 @@ export async function prepare(renderer: T.WebGLRenderer) {
 }
 const SURFACES = ["brushed", "floor_n", "smudge", "room-night", "plastic", "walnut", "walnut_n", "peel", "leather", "room-day", "weave", "drops", "knurl"];
 const OBJECTS = ["books", "board", "apple", "pomegranate", "lime", "avocado", "kiwi", "lychee", "runner", "eye", "notebook", "compass", "bulb"];
+const BODY = ["skin", "skin_n", "hair_a", "hair_b", "shoe", "brow", "iris", "folds"];
 const DESK = ["lamp", "plant"];
 let finale: FilmSet, dressDesk: () => void;
 /** One builder per world, so the opening keeps moving between them. Each returns its acts. */
@@ -1963,9 +2141,10 @@ export const worlds: (() => Promise<[number, FilmSet][]>)[] = [
   ...([[buddy, "loft"], [ribbon, "hill"], [fridge, "kitchen"], [corridor, "city"], [volt, "plant"], [keycaps, "studio"], [track, "stadium"]] as const).map(
     ([make, place], i) => async (): Promise<[number, FilmSet][]> => {
       const bare = make === buddy || make === volt || make === keycaps;
-      await Promise.all([arrive(place), bare || fetchProps(...OBJECTS), make === track && need("track_n", "track", "grass")]);
+      await Promise.all([arrive(place), bare || fetchProps(...OBJECTS), make === track && need("track_n", "track", "grass"), (make === track || make === corridor) && need(...BODY)]);
       return [[i + 1, make()]];
     },
   ),
   async () => { await fetchProps(...DESK); dressDesk(); return [[8, finale]]; },
 ];
+
