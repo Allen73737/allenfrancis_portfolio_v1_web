@@ -1,7 +1,10 @@
 import { useEffect, useRef, useState } from "react";
 
-/** Places from Allen's own world. The first is alive; the rest are frames from the film, each with its thriller cut. */
-export const wallpapers = ["Backwaters", "Forge", "Relay", "Access", "Podium"];
+/** The studio where the robot stands, a living view of Kerala, and frames from the film. Each has a night version. */
+export const wallpapers = ["Studio", "Backwaters", "Forge", "Relay", "Access", "Podium"];
+const backwaters = 1;
+/** Unlocked by finding every spark, or by winning the arcade. */
+export const podium = 5;
 export const wallImage = (i: number, dark: boolean) =>
   `${import.meta.env.BASE_URL}walls/${wallpapers[i].toLowerCase()}${dark ? "-night" : ""}.webp`;
 
@@ -288,7 +291,7 @@ export default function Wallpaper({ wall, dark, still }: { wall: number; dark: b
   night.current = dark;
   useEffect(() => {
     live(false);
-    if (wall) return;
+    if (wall !== backwaters) return;
     const stop = start(canvas.current!, () => night.current, still);
     live(!!stop);
     return () => stop?.();
@@ -296,7 +299,7 @@ export default function Wallpaper({ wall, dark, still }: { wall: number; dark: b
   }, [wall, still, still && dark]);
   return (
     <div className={`wall backdrop ${alive ? "alive" : ""}`} style={{ backgroundImage: `url(${wallImage(wall, dark)})` }}>
-      {wall === 0 && <canvas ref={canvas} aria-hidden="true" />}
+      {wall === backwaters && <canvas ref={canvas} aria-hidden="true" />}
     </div>
   );
 }
