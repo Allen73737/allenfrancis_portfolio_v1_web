@@ -1,10 +1,11 @@
-import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from "react";
+import { createContext, useContext, useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { createTimeline, stagger, svg, type Timeline } from "animejs";
 import Lenis from "lenis";
 import "lenis/dist/lenis.css";
 import type { AppId } from "../Apps";
 import { Mark, markPath } from "../Opening";
 import { profile, projects } from "../content";
+import { ambience, heard, onSound, play as sound, ready as fetchSound, setSound, soundOn } from "../sound";
 import { Icon, use3D } from "../ui";
 import { Score } from "./score";
 import type { Stage } from "./stage";
@@ -13,17 +14,17 @@ import "./film.css";
 type Enter = (app?: AppId, project?: number, tab?: number) => void;
 type Fx = "rise" | "depth" | "flip" | "slide" | "stretch";
 
-// Length in screens, and whether the copy sits on a light or dark picture.
+// Length in screens.
 export const acts = [
-  { id: "wake", name: "Power on", length: 4, tone: "dark" },
-  { id: "hello", name: "Hello", length: 3.4, tone: "light" },
-  { id: "line", name: "Journey", length: 5, tone: "dark" },
-  { id: "cold", name: "SMRIDGE", length: 6, tone: "light" },
-  { id: "doors", name: "Job Portal", length: 5.4, tone: "dark" },
-  { id: "power", name: "VoltIQ", length: 5, tone: "dark" },
-  { id: "keys", name: "Stack", length: 5.2, tone: "light" },
-  { id: "relay", name: "Relay", length: 6, tone: "dark" },
-  { id: "desk", name: "Your turn", length: 5, tone: "dark" },
+  { id: "wake", name: "Power on", length: 4 },
+  { id: "hello", name: "Hello", length: 3.4 },
+  { id: "line", name: "Journey", length: 5 },
+  { id: "cold", name: "SMRIDGE", length: 6 },
+  { id: "doors", name: "Job Portal", length: 5.4 },
+  { id: "power", name: "VoltIQ", length: 5 },
+  { id: "keys", name: "Stack", length: 5.2 },
+  { id: "relay", name: "Relay", length: 6 },
+  { id: "desk", name: "Your turn", length: 5 },
 ] as const;
 
 const Calm = createContext(false);
@@ -66,21 +67,24 @@ function Beat({ at, fx = "rise", className = "", children }: { at: [number, numb
   );
 }
 function Act({ index, children }: { index: number; children: ReactNode }) {
-  const { id, name, length, tone } = acts[index];
+  const { id, name, length } = acts[index];
   return (
-    <section id={`film-${id}`} className={`act ${id} ${tone}`} aria-label={name} style={{ "--length": length } as React.CSSProperties}>
+    <section id={`film-${id}`} className={`act ${id}`} aria-label={name} style={{ "--length": length } as React.CSSProperties}>
       <div className="pin">{children}</div>
     </section>
   );
 }
 
+// Flat transforms only: the browser redraws the letters at every size, where a 3D layer would stretch a small picture of them.
 const motions: Record<Fx, [object, object]> = {
   rise: [{ y: ["115%", "0%"], rotate: [14, 0] }, { y: "-115%", rotate: -8 }],
   depth: [{ scale: [0.2, 1], opacity: [0, 1] }, { scale: 3.4, opacity: 0 }],
-  flip: [{ rotateX: [-95, 0], y: ["40%", "0%"], opacity: [0, 1] }, { rotateX: 95, y: "-40%", opacity: 0 }],
+  flip: [{ scaleY: [0, 1], y: ["60%", "0%"], opacity: [0, 1] }, { scaleY: 0, y: "-60%", opacity: 0 }],
   slide: [{ x: ["60vw", "0vw"] }, { x: "-90vw" }],
   stretch: [{ scaleX: [0, 1], opacity: [0, 1] }, { scaleX: 0, opacity: 0 }],
 };
+/** The nearest whole pixel of the real screen, so moving labels stay sharp. */
+const whole = (px: number) => Math.round(px * devicePixelRatio) / devicePixelRatio;
 /** One timeline per act, 1000 units long, scrubbed in both directions by the scroll. */
 function direct(act: HTMLElement): Timeline {
   const tl = createTimeline({ autoplay: false, defaults: { ease: "outQuart" } });
@@ -135,6 +139,8 @@ const credits: [string, string[]][] = [
   ["With", ["The SMRIDGE team of four"]],
   ["Filmed on location in", ["Palakkad", "Vazhakulam", "Muvattupuzha"]],
   ["Picture", ["React", "Three.js", "anime.js", "Lenis"]],
+  ["Locations and props", ["Poly Haven"]],
+  ["Recorded sound", ["BigSoundBank"]],
   ["Oranges", ["Handled with care"]],
 ];
 /** Line icons for the film controls, drawn to match the shared Icon set. */
@@ -189,10 +195,11 @@ export default function Film({ start = 0, enter, reduced, toggle, reward, noir, 
     [current, setCurrent] = useState(0),
     [failed, fail] = useState(false),
     [waited, setWaited] = useState(false),
-    [sound, setSound] = useState(false),
     [playing, setPlaying] = useState(false),
     [found, setFound] = useState<number[]>([]);
-  const score = useRef<Score | null>(null);
+  const score = useRef<Score | null>(null),
+    audible = useSyncExternalStore(onSound, soundOn),
+    silent = !useSyncExternalStore(onSound, heard) && audible;
   const allowed = use3D(reduced),
     live = allowed && !failed;
   const ready = reduced || begun || (waited && !live);
@@ -216,10 +223,21 @@ export default function Film({ start = 0, enter, reduced, toggle, reward, noir, 
     return () => {
       document.documentElement.classList.remove("filming");
       history.scrollRestoration = restore;
-      score.current?.stop();
-      score.current = null;
     };
   }, []);
+  // The welding torch is heard until the lights come on; the film's own sound takes over from there.
+  useEffect(() => {
+    if (!ready) {
+      if (live) fetchSound("weld", "strike", "gong", "whoosh");
+      return ambience({ weld: live ? 0.5 : 0 });
+    }
+    const playing = (score.current = new Score(opening.current, cutTo.current));
+    return () => {
+      playing.stop();
+      score.current = null;
+    };
+  }, [ready, live]);
+  useEffect(() => void (reduced && score.current?.move(current)), [current, reduced]);
 
   useEffect(() => {
     const film = root.current!,
@@ -308,15 +326,12 @@ export default function Film({ start = 0, enter, reduced, toggle, reward, noir, 
         score.current?.move(front);
       }
       const swell = cut > 0 ? 1 - Math.abs(2 * cut - 1) : 0;
-      score.current?.feel(speed, swell);
+      score.current?.follow(act, p, cut, speed);
       // Widescreen bars close in for every cut, and stay while the film plays itself.
       const close = Math.round(Math.max(swell, auto ? 0.8 : 0) * 100) / 100;
       band += ((band < 0 ? 0 : close) - Math.max(band, 0)) * 0.14 + (band < 0 ? 1 : 0);
       bars.forEach((bar) => (bar.style.transform = `scaleY(${band.toFixed(3)})`));
-      if (act === 8) roll.style.transform = `translateY(${(vh - (Math.max(0, p - 0.06) / 0.66) * (vh + roll.offsetHeight)).toFixed(1)}px)`;
-      // SMRIDGE opens on pale frost and ends in the dark.
-      const tone = cutTo.current ? "dark" : front === 3 && (!live || (act === 3 && p > 0.43)) ? "dark" : acts[front].tone;
-      if (film.dataset.tone !== tone) film.dataset.tone = tone;
+      if (act === 8) roll.style.transform = `translateY(${whole(vh - (Math.max(0, p - 0.06) / 0.66) * (vh + roll.offsetHeight))}px)`;
       // Width changes re-flow text, so only the visible relay words get them, in steps.
       const wide = (Math.round(speed * 12) / 12).toFixed(2);
       if (front === 7 && wide !== width) {
@@ -329,7 +344,7 @@ export default function Film({ start = 0, enter, reduced, toggle, reward, noir, 
         stops.forEach((el, i) => {
           const x = stopAt!(i - 1, s, vw / vh < 0.95),
             far = Math.min(1, Math.abs(x) / 0.62);
-          el.style.transform = `translate3d(${x * vw}px,0,0)`;
+          el.style.transform = `translate(${whole(x * vw)}px)`;
           el.style.setProperty("--far", far.toFixed(3));
           el.style.setProperty("--side", (x * 2).toFixed(3));
         });
@@ -344,13 +359,13 @@ export default function Film({ start = 0, enter, reduced, toggle, reward, noir, 
         catches.forEach((el, i) => {
           const at = stage!.glimpse(i, act, p);
           if (el.hidden === !!at) el.hidden = !at;
-          if (at) el.style.transform = `translate3d(${at[0].toFixed(1)}px,${at[1].toFixed(1)}px,0)`;
+          if (at) el.style.transform = `translate(${whole(at[0])}px,${whole(at[1])}px)`;
         });
         for (const tag of tags) {
           const home = Number(tag.dataset.home);
           if (home !== act) continue;
           const at = stage.locate(home, tag.dataset.pin!);
-          if (at) tag.style.transform = `translate3d(${at[0].toFixed(1)}px,${at[1].toFixed(1)}px,0)`;
+          if (at) tag.style.transform = `translate(${whole(at[0])}px,${whole(at[1])}px)`;
         }
       }
     }
@@ -448,6 +463,12 @@ export default function Film({ start = 0, enter, reduced, toggle, reward, noir, 
           canvas.current!.addEventListener("webglcontextlost", () => !dead && fail(true), { once: true });
           next.cue = (moment) => {
             if (dead) return;
+            if (moment === "storm") return score.current?.storm();
+            if (moment === "strike") {
+              ambience({}, 0.05);
+              sound("strike", { gain: 0.9, vary: 0 });
+              sound("gong", { gain: 0.5, rate: 0.7, vary: 0 });
+            } else sound("whoosh", { gain: 0.9, rate: 0.8 });
             film.dataset.scene = moment;
             if (moment === "begin") begin(true);
           };
@@ -500,17 +521,11 @@ export default function Film({ start = 0, enter, reduced, toggle, reward, noir, 
     root.current!.classList.add("leaving");
     setTimeout(() => enter(), 1150);
   }
-  function toggleSound() {
-    if (score.current) {
-      score.current.stop();
-      score.current = null;
-    } else score.current = new Score(current, noir);
-    setSound(!!score.current);
-  }
   function collect(i: number) {
     if (found.includes(i)) return;
     catchSpark.current(i);
     score.current?.pluck(found.length * 2);
+    sound("ding", { gain: 0.7, rate: 1 + found.length * 0.12, vary: 0 });
     setFound([...found, i]);
     if (found.length + 1 === sparks) reward();
   }
@@ -530,7 +545,6 @@ export default function Film({ start = 0, enter, reduced, toggle, reward, noir, 
         ref={root}
         className={`film ${noir ? "noir" : ""} ${reduced ? "calm" : ""} ${live ? "" : "flat"} ${playing ? "playing" : ""}`}
         data-ready={ready || undefined}
-        data-tone="dark"
       >
         {live && <canvas ref={canvas} aria-hidden="true" />}
         <header className="filmBar">
@@ -549,8 +563,8 @@ export default function Film({ start = 0, enter, reduced, toggle, reward, noir, 
                   </span>
                 )}
                 <Control glyph={playing ? "pause" : "play"} label={playing ? "Pause the film" : "Play the film"} onClick={() => play.current(!playing)} />
-                <Control glyph={sound ? "sound" : "mute"} label="Score" pressed={sound} onClick={toggleSound} />
-                {live && <Control glyph="still" label="Save this frame as a movie still" onClick={() => shoot.current()} />}
+                <Control glyph={audible && !silent ? "sound" : "mute"} label="Sound" pressed={audible} onClick={() => setSound(!audible)} />
+                {live && <Control glyph="still" label="Save this frame as a movie still" onClick={() => (sound("shutter"), shoot.current())} />}
               </>
             )}
             <Control glyph="motion" label="Motion" pressed={!reduced} onClick={toggle} />
@@ -899,6 +913,7 @@ export default function Film({ start = 0, enter, reduced, toggle, reward, noir, 
               <span>Allen Francis presents</span>
               <b>{noir ? "Still logged in" : "Inside my world"}</b>
             </div>
+            {silent && <p className="unmute">{matchMedia("(pointer: coarse)").matches ? "Tap" : "Click"} anywhere for sound</p>}
             {live && <button onClick={() => skip.current()}>Skip opening</button>}
           </div>
         )}
