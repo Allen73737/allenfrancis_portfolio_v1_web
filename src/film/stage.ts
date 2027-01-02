@@ -11,17 +11,21 @@ const looks: [number[], number[], number][] = [
   [[-0.01, 0.01, 0.04], [0.99, 1.01, 1.04], 1.1],
   [[0.01, -0.01, 0.045], [1.05, 0.98, 1.04], 1.12],
   [[-0.008, 0.004, 0.03], [1.0, 1.01, 1.05], 1.05],
+  [[0.016, 0.0, 0.02], [1.06, 1.0, 0.93], 1.1],
   [[0.012, 0.0, 0.025], [1.04, 1.0, 0.94], 1.1],
   [[0.0, 0.006, 0.05], [1.07, 1.0, 0.9], 1.14],
   [[0.004, 0.0, 0.035], [1.06, 1.0, 0.94], 1.08],
 ];
 
 // Where it rains in the thriller cut.
-const weather = [0.55, 0, 0, 0, 0, 0.25, 0, 1, 0.5];
+const weather = [0.55, 0, 0, 0, 0, 0.25, 0, 0, 1, 0.5];
+const LAST = weather.length - 1;
+/** Which cut leaves each act. */
+const cutting = [0, 1, 2, 3, 4, 8, 5, 6, 7];
 
 const vertexShader = `varying vec2 vUv; void main(){ vUv=uv; gl_Position=vec4(position.xy,0.,1.); }`;
 
-// Each act hands over to the next through its own cut, chosen by `mode`.
+// Every handover has its own cut, chosen by `mode`.
 const cut = {
   uniforms: {
     tA: { value: null },
@@ -81,6 +85,10 @@ void main(){
     float row=hash(vec2(floor(uv.y*70.),1.)); vec3 a=vec3(0.),b=vec3(0.);
     for(int i=0;i<9;i++){ float o=float(i)/9.*swell*.42; a+=A(uv+vec2(o,0.)); b+=B(uv-vec2(o,0.)); }
     col=mix(a,b,smoothstep(0.,.22,t*1.5-(1.-uv.x)-row*.24))/9.;
+  } else if(mode==8){ // the film advances one frame, then settles in the gate
+    float e=smoothstep(.08,.92,t), run=swell*swell, y=uv.y+e*3.3+sin(t*60.)*.006*run; col=vec3(0.);
+    for(int i=0;i<7;i++){ float v=y+float(i)*.028*run, n=floor(v/1.1), f=v-n*1.1; if(f<1.){ vec2 p=vec2(uv.x+sin(t*37.)*.004*run,f); col+=n<1.?A(p):n>2.?B(p):mix(A(p),B(p),step(1.5,n)); } }
+    col=col/7.+vec3(1.,.5,.2)*run*.1;
   } else { // into the sun
     float k=smoothstep(.0,.5,t); vec3 sun=vec3(1.,.48,.16);
     col=t<.5?mix(A(.5+c*(1.-.25*k)),sun*1.1,smoothstep(0.,1.,k*1.9-d)):mix(B(uv),sun*1.1,1.-smoothstep(.5,.95,t));
@@ -271,7 +279,7 @@ export class Stage {
     this.cut.uniforms.tA.value = this.a.texture;
     this.cut.uniforms.tB.value = this.b.texture;
   }
-  /** Resolves once the opening can play. `rest` then builds the nine worlds behind it. */
+  /** Resolves once the opening can play. `rest` then builds the other worlds behind it. */
   async begin() {
     await prepare(this.renderer);
     this.open = ident();
@@ -292,7 +300,7 @@ export class Stage {
     const breathe = () => new Promise((done) => requestAnimationFrame(() => setTimeout(done, 24)));
     let built = 0;
     // Worlds that must be ready before the film starts: the laptop, and the chapter asked for, if any. The rest follow while it plays.
-    const needed = first && first < 8 ? 2 : 1;
+    const needed = first && first < LAST ? 2 : 1;
     const points = new T.Shape();
     for (let i = 0; i < 8; i++) {
       const r = i % 2 ? 0.1 : 0.34,
@@ -304,10 +312,10 @@ export class Stage {
     while (waiting.length) {
       await breathe();
       // Past the opening, build only while the visitor is reading, unless they are about to need it.
-      const missing = () => [this.at, this.at + 1].find((act) => act < 8 && !this.sets[act]);
+      const missing = () => [this.at, this.at + 1].find((act) => act < LAST && !this.sets[act]);
       while (built >= needed && alive() && !this.open && !(this.resting > 12 || missing() !== undefined)) await breathe();
       if (!alive()) return;
-      const wanted = built === 1 && first < 8 ? first : missing(),
+      const wanted = built === 1 && first < LAST ? first : missing(),
         at = Math.max(0, built ? waiting.indexOf(wanted ?? -1) : 0);
       const made = await worlds[waiting.splice(at, 1)[0]]();
       if (!alive()) return;
@@ -553,7 +561,7 @@ export class Stage {
       g = this.grade.uniforms,
       swell = shot.cut > 0 ? 1 - Math.abs(2 * shot.cut - 1) : 0;
     u.t.value = shot.cut;
-    u.mode.value = shot.act;
+    u.mode.value = cutting[shot.act];
     u.aspect.value = g.aspect.value = frame.aspect;
     const from = looks[shot.act],
       to = looks[Math.min(shot.act + 1, looks.length - 1)];
@@ -566,7 +574,7 @@ export class Stage {
     g.noir.value = this.open ? 0 : this.noir * flicker;
     g.torch.value.set(this.look.x / 2, this.look.y / 2);
     g.flash.value = this.flash * this.noir;
-    g.rain.value = weather[shot.act] * (1 - shot.cut) + weather[Math.min(shot.act + 1, 8)] * shot.cut;
+    g.rain.value = weather[shot.act] * (1 - shot.cut) + weather[Math.min(shot.act + 1, LAST)] * shot.cut;
     const source = shot.cut > 0 ? this.both : this.a,
       seen = shot.cut > 0.5 ? this.b : this.a;
     u.span.value = g.span.value = this.span;

@@ -30,7 +30,7 @@ export const hidden: [number, [number, number, number], number, number][] = [
   [3, [0.95, 4.12, -0.1], 0.14, 0.38],
   [4, [-2.3, 3.1, -27], 0.36, 0.62],
   [5, [3.3, 1.9, -3], 0.5, 0.98],
-  [7, [45, 4.4, -6], 0.42, 0.66],
+  [8, [45, 4.4, -6], 0.42, 0.66],
 ];
 
 const mix = T.MathUtils.lerp,
@@ -1857,6 +1857,139 @@ function volt(): FilmSet {
   };
 }
 
+/** The posters in the foyer, in the order of the CV: project 3 onwards. */
+const billing = Array.from({ length: 11 }, (_, i) => `../posters/${i + 3}`);
+/** A cinema foyer after hours. Eleven films are running. */
+function foyer(): FilmSet {
+  const scene = new T.Scene(),
+    lens = camera(36);
+  const GAP = 4.3,
+    LOW = -2.9;
+  scene.background = new T.Color("#050202");
+  scene.fog = new T.Fog("#050202", 9, 30);
+  scene.environment = rig(studio, "at-den-glow", 0.8, "#ffd9b8", [[0, 9, 7, 22, 1.6, "#fff0dc", 5]], 0.32);
+  scene.environmentIntensity = 0.34;
+  const key = new T.DirectionalLight("#ffe2c4", 0.9);
+  const glowing = new T.PointLight("#ffb070", 26, 9, 1.7);
+  scene.add(key, key.target, glowing);
+  const long = billing.length * GAP + 40,
+    mid = ((billing.length - 1) * GAP) / 2;
+  // Oxblood plaster over walnut panels, with a brass rail where they meet.
+  const plaster = new T.Mesh(new T.PlaneGeometry(long, 9), surface(new T.MeshStandardMaterial({ color: "#4a0f0a", roughness: 0.86 }), "leather", 1.1));
+  tileUp(plaster.geometry, long / 2.4, 9 / 2.4);
+  plaster.position.set(mid, 2.1, -0.32);
+  const panels = box(scene, [long, 1.05, 0.3], [mid, LOW + 0.52, -0.3], 0.03, timber(long / 4, 0.4));
+  const brass = surface(new T.MeshStandardMaterial({ color: "#c08a3e", roughness: 0.3, metalness: 1 }), "brushed", 0.5, 3);
+  box(scene, [long, 0.09, 0.2], [mid, LOW + 1.08, -0.16], 0.04, brass);
+  box(scene, [long, 0.14, 0.12], [mid, LOW + 0.07, -0.1], 0.03, brass);
+  scene.add(plaster);
+  // Everything is seen again, upside down, in a floor polished every night.
+  const floor = new T.Mesh(new T.PlaneGeometry(long, 26), timber(long / 5, 5));
+  const shine = floor.material as T.MeshStandardMaterial;
+  shine.roughness = 0.22;
+  shine.transparent = true;
+  shine.opacity = 0.8;
+  shine.color.set("#8a6a5a");
+  floor.rotation.x = -Math.PI / 2;
+  floor.position.set(mid, LOW, 12.6);
+  scene.add(floor);
+  const sheet = new T.PlaneGeometry(2.6, 3.9),
+    halo = radial("#ffffff"),
+    frames: { face: T.MeshBasicMaterial; echo: T.MeshBasicMaterial; wash: T.MeshBasicMaterial; pool: T.Mesh; near: T.Mesh[]; lit: number }[] = [];
+  const pane = new T.MeshStandardMaterial({ color: "#000000", roughness: 0.05, transparent: true, blending: T.AdditiveBlending, depthWrite: false });
+  const steel = new T.MeshStandardMaterial({ color: "#1b1512", roughness: 0.32, metalness: 0.9 });
+  billing.forEach((name, i) => {
+    const x = i * GAP,
+      map = photo(name);
+    const face = new T.MeshBasicMaterial({ map }),
+      echo = new T.MeshBasicMaterial({ map }),
+      wash = new T.MeshBasicMaterial({ map: halo, color: "#ff8a48", transparent: true, blending: T.AdditiveBlending, depthWrite: false });
+    const poster = new T.Mesh(sheet, face),
+      under = new T.Mesh(sheet, echo),
+      glass = new T.Mesh(sheet, pane),
+      pool = new T.Mesh(new T.PlaneGeometry(7.4, 8.4), wash);
+    poster.position.set(x, 0.42, 0.06);
+    glass.position.set(x, 0.42, 0.13);
+    under.position.set(x, 2 * LOW - 0.42, 0.06);
+    under.scale.y = -1;
+    echo.side = T.DoubleSide;
+    pool.position.set(x, 0.42, -0.29);
+    scene.add(pool, poster, glass, under);
+    for (const [w, h, px, py] of [[2.9, 0.16, 0, 2.02], [2.9, 0.16, 0, -2.02], [0.16, 4.2, -1.37, 0], [0.16, 4.2, 1.37, 0]])
+      box(scene, [w, h, 0.28], [x + px, 0.42 + py, 0.02], 0.04, steel), box(scene, [Math.max(0.03, w - 0.16), Math.max(0.03, h - 0.13), 0.04], [x + px * 0.965, 0.42 + py * 0.975, 0.15], 0.012, brass);
+    // A brass picture light over each one.
+    const arm = new T.Mesh(new T.CylinderGeometry(0.02, 0.02, 0.6, 10), brass);
+    arm.rotation.x = 1.15;
+    arm.position.set(x, 2.86, 0.16);
+    const shadeTube = new T.Mesh(new T.CylinderGeometry(0.075, 0.075, 1.25, 20), brass);
+    shadeTube.rotation.z = Math.PI / 2;
+    shadeTube.position.set(x, 2.98, 0.44);
+    scene.add(arm, shadeTube);
+    frames.push({ face, echo, wash, pool, near: [glass, poster, under], lit: 0 });
+  });
+  // Two rows of marquee bulbs chase each other along the wall.
+  const count = Math.round(long / 0.42),
+    bulb = new T.InstancedMesh(new T.SphereGeometry(0.058, 14, 10), new T.MeshBasicMaterial(), count * 2),
+    at = new T.Matrix4(),
+    warm = new T.Color();
+  for (let i = 0; i < count * 2; i++) {
+    bulb.setMatrixAt(i, at.makeTranslation(mid - long / 2 + (i % count) * 0.42, i < count ? 3.5 : LOW + 1.3, -0.16));
+    bulb.setColorAt(i, warm);
+  }
+  bulb.frustumCulled = false;
+  box(scene, [long, 0.26, 0.12], [mid, 3.5, -0.27], 0.04, steel);
+  scene.add(bulb);
+  const ember = spark(0.8);
+  scene.add(ember);
+  const motes = dust(160, [long, 6, 5], "#ffb27a", 0.022);
+  motes.position.set(mid, 0, 2.4);
+  scene.add(motes);
+  fuse(scene, false, [floor, panels]);
+  shadows(scene, key, 9);
+  return {
+    scene,
+    camera: lens,
+    shift: (f, s) => {
+      const k = ramp(s, 0.02, 0.1);
+      return portrait(f) ? [0, 0.16 * k] : [0.2 * k, 0];
+    },
+    update(s, f) {
+      // The camera rests at each poster, then walks to the next.
+      const u = clamp((s - 0.1) / 0.0815, 0, 10.6),
+        n = Math.floor(u),
+        walk = Math.min(10, n + ramp(u - n, 0.66, 1)),
+        intro = ramp(s, -0.4, 0.1),
+        away = ramp(s, 1, 1.9);
+      const x = walk * GAP,
+        d = mix(13.5, portrait(f) ? 9.6 : 8.1, intro) + Math.sin((walk % 1) * Math.PI) * 0.7;
+      lens.position.set(x - mix(7, 1.5, intro) + f.mx * 0.5 + away * 7, 0.3 + f.my * 0.22 + (1 - intro) * 0.6, d - away * 3);
+      lens.lookAt(x + mix(2.5, 0.12, intro) + away * 9, 0.1, 0);
+      key.position.set(x - 3, 7, 7);
+      key.target.position.set(x, 0, 0);
+      glowing.position.set(x, 1.2, 2.4);
+      frames.forEach((p, i) => {
+        // Lightboxes stutter a little as they come on.
+        const near = Math.max(1 - Math.abs(walk - i) * 1.7, (1 - intro) * 0.42, 0);
+        p.lit += (near - p.lit) * 0.16;
+        const hum = p.lit > 0.12 && p.lit < 0.6 ? 0.75 + 0.25 * Math.sin(f.time * 70 + i) : 1,
+          k = (0.12 + p.lit * 0.95) * hum;
+        p.face.color.setScalar(k);
+        p.echo.color.setScalar(k * 0.75);
+        p.wash.opacity = p.lit * 0.3 * hum;
+        // Nothing is drawn for a poster that is dark or out of frame.
+        p.pool.visible = p.lit > 0.03;
+        for (const m of p.near) m.visible = Math.abs(walk - i) < 3.2;
+      });
+      for (let i = 0; i < count * 2; i++) {
+        const on = (Math.floor(f.time * 5) + (i % count) * (i < count ? 1 : -1)) % 3 === 0;
+        bulb.setColorAt(i, on ? warm.setRGB(3.1, 1.5, 0.6) : warm.setRGB(0.5, 0.2, 0.07));
+      }
+      bulb.instanceColor!.needsUpdate = true;
+      ember.position.set(x + Math.sin(f.time * 0.9) * 1.1, LOW + 0.16 + Math.abs(Math.sin(f.time * 1.8)) * 0.16, 0.9);
+    },
+  };
+}
+
 /** One row of keys per group. */
 export const stack: [string, string[]][] = [
   ["Languages", ["Java", "Python", "JavaScript", "TypeScript", "Dart", "C", "PHP"]],
@@ -2137,15 +2270,15 @@ export const worlds: (() => Promise<[number, FilmSet][]>)[] = [
     dressDesk = dress;
     // The film can start now. What the later scenes share arrives while it plays.
     fetchProps(...OBJECTS).catch(() => {});
-    return [[0, open], [8, close]];
+    return [[0, open], [9, close]];
   },
-  ...([[buddy, "loft"], [ribbon, "hill"], [fridge, "kitchen"], [corridor, "city"], [volt, "plant"], [keycaps, "studio"], [track, "stadium"]] as const).map(
+  ...([[buddy, "loft"], [ribbon, "hill"], [fridge, "kitchen"], [corridor, "city"], [volt, "plant"], [foyer, "den"], [keycaps, "studio"], [track, "stadium"]] as const).map(
     ([make, place], i) => async (): Promise<[number, FilmSet][]> => {
-      const bare = make === buddy || make === volt || make === keycaps;
-      await Promise.all([arrive(place), bare || fetchProps(...OBJECTS), make === track && need("track_n", "track", "grass"), (make === track || make === corridor) && need(...BODY)]);
+      const bare = make === buddy || make === volt || make === keycaps || make === foyer;
+      await Promise.all([make === foyer ? need(...billing) : arrive(place), bare || fetchProps(...OBJECTS), make === track && need("track_n", "track", "grass"), (make === track || make === corridor) && need(...BODY)]);
       return [[i + 1, make()]];
     },
   ),
-  async () => { await fetchProps(...DESK); dressDesk(); return [[8, finale]]; },
+  async () => { await fetchProps(...DESK); dressDesk(); return [[9, finale]]; },
 ];
 

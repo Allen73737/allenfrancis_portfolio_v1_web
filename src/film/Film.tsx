@@ -11,6 +11,9 @@ import { Score } from "./score";
 import type { Stage } from "./stage";
 import "./film.css";
 
+/** When poster i is in front of the camera. The 3D foyer walks to the same beat. */
+const showing = (i: number): [number, number] => [0.1 + i * 0.0815, i === 10 ? 1 : 0.178 + i * 0.0815];
+
 type Enter = (app?: AppId, project?: number, tab?: number) => void;
 type Fx = "rise" | "depth" | "flip" | "slide" | "stretch";
 
@@ -20,12 +23,16 @@ export const acts = [
   { id: "hello", name: "Hello", length: 3.4 },
   { id: "line", name: "Journey", length: 5 },
   { id: "cold", name: "SMRIDGE", length: 6 },
-  { id: "doors", name: "Job Portal", length: 5.4 },
+  { id: "doors", name: "Joblerix", length: 5.4 },
   { id: "power", name: "VoltIQ", length: 5 },
+  { id: "slate", name: "Now showing", length: 9.5 },
   { id: "keys", name: "Stack", length: 5.2 },
   { id: "relay", name: "Relay", length: 6 },
   { id: "desk", name: "Your turn", length: 5 },
 ] as const;
+
+/** Where a jump to an act lands: once its opening title is up. */
+const landing = (i: number) => (acts[i].id === "slate" ? 0.045 : 0.1);
 
 const Calm = createContext(false);
 
@@ -91,18 +98,20 @@ function direct(act: HTMLElement): Timeline {
   act.querySelectorAll<HTMLElement>(".beat").forEach((beat) => {
     const start = Number(beat.dataset.in) * 1000,
       end = Number(beat.dataset.out) * 1000;
-    const [enter, leave] = motions[beat.dataset.fx as Fx];
+    const [enter, leave] = motions[beat.dataset.fx as Fx],
+      // Short beats move faster, so there is still time to read them.
+      k = Math.min(1, (end - start) / 130);
     const all = [...beat.querySelectorAll(".c")],
       casts = [all.filter((n) => !n.closest(".asNight")), all.filter((n) => n.closest(".asNight"))].filter((n) => n.length),
       lines = beat.querySelectorAll(".l");
     if (start >= 0) {
       tl.add(beat, { opacity: [0, 1], duration: 12, ease: "linear" }, start);
-      for (const chars of casts) tl.add(chars, { ...enter, duration: 52, delay: stagger(34 / chars.length) }, start);
-      if (lines.length) tl.add(lines, { y: [46, 0], opacity: [0, 1], duration: 46, delay: stagger(9) }, start + 24);
+      for (const chars of casts) tl.add(chars, { ...enter, duration: 52 * k, delay: stagger((34 * k) / chars.length) }, start);
+      if (lines.length) tl.add(lines, { y: [46, 0], opacity: [0, 1], duration: 46 * k, delay: stagger(9 * k) }, start + 24 * k);
     }
     if (end <= 1000) {
-      for (const chars of casts) tl.add(chars, { ...leave, duration: 44, delay: stagger(20 / chars.length), ease: "inQuart" }, end - 66);
-      if (lines.length) tl.add(lines, { y: -40, opacity: 0, duration: 34, delay: stagger(5), ease: "inQuad" }, end - 60);
+      for (const chars of casts) tl.add(chars, { ...leave, duration: 44 * k, delay: stagger((20 * k) / chars.length), ease: "inQuart" }, end - 66 * k);
+      if (lines.length) tl.add(lines, { y: -40, opacity: 0, duration: 34 * k, delay: stagger(5 * k), ease: "inQuad" }, end - 60 * k);
       tl.add(beat, { opacity: 0, duration: 8, ease: "linear" }, end - 8);
     }
   });
@@ -116,7 +125,7 @@ function direct(act: HTMLElement): Timeline {
 const journey = [
   ["2021", "Class X, CBSE", "Holy Trinity School, Palakkad", "91.6%"],
   ["2023", "Class XII, CBSE", "Carmel CMI Public School, Vazhakulam", "85.4%"],
-  ["2023 – 2027", "B.Tech, Computer Science and Engineering", "Viswajyothi College of Engineering and Technology", "CGPA 7.8"],
+  ["2023 – 2027", "B.Tech, Computer Science and Engineering", "Viswajyothi College of Engineering and Technology", "CGPA 7.80, with a minor in Electronics and Communication"],
   ["Jun – Jul 2025", "Full Stack Development Intern", "ICT Academy of Kerala", "React, Node.js, Express and MongoDB, in Agile sprints with code reviews"],
   ["2026", "Tech Fest Treasure Hunt", "I co-led the event design", "This film hides five sparks too. Click them when you see them."],
 ];
@@ -126,17 +135,22 @@ const roles = [
   ["Admin", "Administrator access, kept apart from both hiring workflows."],
 ];
 const skills = [
-  ["Languages", "Java, Python, JavaScript, C, Dart, PHP"],
-  ["Frontend", "React, Flutter, Three.js, GSAP, Framer Motion"],
-  ["Backend", "Node.js, Express, Spring Boot, FastAPI, REST, JWT, Socket.IO"],
-  ["Data and tooling", "PostgreSQL, MongoDB, Firebase, Git, GitHub, Docker"],
-  ["Applied AI", "Groq API, Llama fallback chains, RAG, semantic search, prompt engineering"],
+  ["Languages", "Java, Python, JavaScript, TypeScript, Dart, C and PHP."],
+  ["Frontend", "React, Next.js, Flutter, Three.js, Tailwind CSS, Framer Motion, HTML5 and CSS3."],
+  ["Backend", "Node.js, Express, Spring Boot, FastAPI, Go, Gin, Fastify, REST APIs and WebSockets."],
+  ["Data and tools", "PostgreSQL, MongoDB, SQLite, Supabase, Firebase, Redis, ChromaDB, Docker, Git and GitHub."],
+  ["AI and IoT", "LLM integration, RAG, semantic search, OCR, prompt engineering, model fallback. ESP32, sensors and Bluetooth Low Energy."],
 ];
 const sparks = 5;
 const credits: [string, string[]][] = [
   ["Written, designed and built by", ["Allen Francis"]],
-  ["Starring", ["SMRIDGE", "Job Portal", "VoltIQ"]],
+  ["Starring", projects.slice(0, 3).map((p) => p.name)],
+  ["Also showing", projects.slice(3).map((p) => p.name)],
   ["With", ["The SMRIDGE team of four"]],
+  ["President, KCYM", ["St. George Forane Church, Vazhakulam"]],
+  ["Event design co-lead", ["Treasure Hunt, Tech Fest 2026"]],
+  ["Also competed in", ["TCS HackQuest Season 11"]],
+  ["Between takes", ["Football"]],
   ["Filmed on location in", ["Palakkad", "Vazhakulam", "Muvattupuzha"]],
   ["Picture", ["React", "Three.js", "anime.js", "Lenis"]],
   ["Locations and props", ["Poly Haven"]],
@@ -308,7 +322,7 @@ export default function Film({ start = 0, enter, reduced, toggle, reward, noir, 
         if (!held && opening.current) {
           const i = opening.current;
           opening.current = 0;
-          lenis.scrollTo(tops[i] + spans[i] * 0.1, { immediate: true, force: true });
+          lenis.scrollTo(tops[i] + spans[i] * landing(i), { immediate: true, force: true });
         }
       }
       if (film.dataset.ready) intro = Math.min(1, intro + delta / 1900);
@@ -332,10 +346,10 @@ export default function Film({ start = 0, enter, reduced, toggle, reward, noir, 
       const close = Math.round(Math.max(swell, auto ? 0.8 : 0) * 100) / 100;
       band += ((band < 0 ? 0 : close) - Math.max(band, 0)) * 0.14 + (band < 0 ? 1 : 0);
       bars.forEach((bar) => (bar.style.transform = `scaleY(${band.toFixed(3)})`));
-      if (act === 8) roll.style.transform = `translateY(${whole(vh - (Math.max(0, p - 0.06) / 0.66) * (vh + roll.offsetHeight))}px)`;
+      if (act === 9) roll.style.transform = `translateY(${whole(vh - (Math.max(0, p - 0.06) / 0.66) * (vh + roll.offsetHeight))}px)`;
       // Width changes re-flow text, so only the visible relay words get them, in steps.
       const wide = (Math.round(speed * 12) / 12).toFixed(2);
-      if (front === 7 && wide !== width) {
+      if (front === 8 && wide !== width) {
         width = wide;
         legs.forEach((el) => el.style.setProperty("--v", wide));
       }
@@ -370,7 +384,7 @@ export default function Film({ start = 0, enter, reduced, toggle, reward, noir, 
         }
       }
     }
-    jump.current = (i) => lenis.scrollTo(tops[i] + (i ? spans[i] * 0.1 : 0), { duration: 2.4 });
+    jump.current = (i) => lenis.scrollTo(tops[i] + (i ? spans[i] * landing(i) : 0), { duration: 2.4 });
     play.current = (on) => {
       if (auto === on) return;
       auto = on;
@@ -379,7 +393,7 @@ export default function Film({ start = 0, enter, reduced, toggle, reward, noir, 
       // Starting from the last screen rewinds first. About six seconds per act.
       if (lenis.scroll > lenis.limit - 40) lenis.scrollTo(0, { immediate: true });
       lenis.scrollTo(lenis.limit, {
-        duration: Math.max(4, ((lenis.limit - lenis.scroll) / lenis.limit) * 88),
+        duration: Math.max(4, ((lenis.limit - lenis.scroll) / lenis.limit) * 104),
         easing: (t) => t,
         onComplete: () => auto && play.current(false),
       });
@@ -430,7 +444,7 @@ export default function Film({ start = 0, enter, reduced, toggle, reward, noir, 
       if (!stage || (e.target as Element).closest("a, button")) return;
       point(e);
       stage.tap = performance.now() / 1000;
-      if (shown === 6) score.current?.pluck(Math.floor((e.clientX / vw) * 9));
+      if (shown === 7) score.current?.pluck(Math.floor((e.clientX / vw) * 9));
     };
     const point = (e: PointerEvent) => {
       moved = performance.now();
@@ -603,8 +617,8 @@ export default function Film({ start = 0, enter, reduced, toggle, reward, noir, 
             <Beat at={[0.3, 0.6]} className="low wide">
               <p className="l lead">
                 <Say
-                  day="I’m a computer science student in Kerala. I build full-stack applications and AI tools."
-                  night="Name: Allen Francis. Last seen in Kerala, studying computer science. Builds full-stack applications and AI tools."
+                  day="I’m a computer science student in Kerala, with a minor in electronics. I build full-stack, AI and IoT products."
+                  night="Name: Allen Francis. Last seen in Kerala, studying computer science, with a minor in electronics. Builds full-stack, AI and IoT products."
                 />
               </p>
             </Beat>
@@ -730,8 +744,8 @@ export default function Film({ start = 0, enter, reduced, toggle, reward, noir, 
                   <>
                     <p className="l">
                 <Say
-                  day="I led the Job Portal build and owned its backend. Permissions are checked by role there, not hidden in the interface."
-                  night="He led this build and owned its backend. Hiding a button was never enough for him. Every role is checked on the other side of the door."
+                  day="I led the Joblerix build and owned its backend. Permissions are checked by role there, not hidden in the interface."
+                  night="He led the Joblerix build and owned its backend. Hiding a button was never enough for him. Every role is checked on the other side of the door."
                 />
               </p>
                     {project(1, "Switch user roles", 1)}
@@ -783,6 +797,34 @@ export default function Film({ start = 0, enter, reduced, toggle, reward, noir, 
           </Act>
 
           <Act index={6}>
+            <Beat at={[0.005, 0.092]} fx="depth" className="middle">
+              <h2>
+                <Say split day="Now showing" night="Eleven open cases" />
+              </h2>
+            </Beat>
+            {projects.slice(3).map((p, i) => (
+              <Beat key={p.id} at={showing(i)} fx={i % 2 ? "flip" : "rise"} className="left">
+                <img className="flatPoster" src={`${import.meta.env.BASE_URL}posters/${i + 3}.webp`} alt="" loading="lazy" width="640" height="960" />
+                <h3>
+                  <Split>{p.name}</Split>
+                </h3>
+                <p className="l lead">{p.line}</p>
+                <p className="l">
+                  {p.type}. <b>{p.status}</b>
+                </p>
+                <p className="l links">
+                  <button className="go" onClick={() => leave("work", i + 3)}>
+                    Open the project <Icon name="right" />
+                  </button>
+                  <a href={p.code[0].href} target="_blank" rel="noreferrer">
+                    Code <Icon name="external" size={15} />
+                  </a>
+                </p>
+              </Beat>
+            ))}
+          </Act>
+
+          <Act index={7}>
             <Beat at={[0.06, 0.25]} className="left">
               <h2>
                 <Say split day="What I type with." night="His prints are on every key." />
@@ -805,7 +847,7 @@ export default function Film({ start = 0, enter, reduced, toggle, reward, noir, 
             ))}
           </Act>
 
-          <Act index={7}>
+          <Act index={8}>
             {relay.map(([name, text], i) => (
               <Beat key={name} at={[0.02 + i * 0.18, 0.19 + i * 0.18]} fx="slide" className="top leg">
                 <h2>
@@ -820,14 +862,14 @@ export default function Film({ start = 0, enter, reduced, toggle, reward, noir, 
               </h2>
               <p className="l">
                 <Say
-                  day="I won silver in the 4 × 100 m relay at the CBSE Cluster State Athletics Meet. Good software feels the same to me. Every part hands over cleanly."
-                  night="Silver, 4 × 100 m relay, CBSE Cluster State Athletics Meet. He builds software the same way. Every part hands over cleanly."
+                  day="I won silver in the 4 × 100 m relay at the CBSE Cluster State Athletics Meet. These days I’m president of our KCYM youth group. Teams, like software, work when every part hands over cleanly."
+                  night="Silver, 4 × 100 m relay, CBSE Cluster State Athletics Meet. Now he is president of a KCYM youth group. He builds software the same way. Every part hands over cleanly."
                 />
               </p>
             </Beat>
           </Act>
 
-          <Act index={8}>
+          <Act index={9}>
             <div className="creditReel">
               <div className="roll">
                 <p className="credit title">Inside my world</p>
@@ -847,8 +889,8 @@ export default function Film({ start = 0, enter, reduced, toggle, reward, noir, 
               </h2>
               <p className="l">
                 <Say
-                  day="I graduate in 2027 and I’m looking for my first full-time software engineering role."
-                  night="He graduates in 2027 and he is looking for his first full-time software engineering role. Move before someone else does."
+                  day="I graduate in 2027 and I’m looking for an entry-level software engineering role."
+                  night="He graduates in 2027 and he is looking for an entry-level software engineering role. Move before someone else does."
                 />
               </p>
               <p className="l links">

@@ -8,6 +8,7 @@ const chords = [
   [82.41, 123.47, 196, 293.66],
   [69.3, 103.83, 164.81, 246.94],
   [65.41, 98, 155.56, 233.08],
+  [73.42, 110, 164.81, 261.63],
   [87.31, 130.81, 196, 329.63],
   [98, 146.83, 220, 369.99],
   [73.42, 110, 185, 277.18],
@@ -20,6 +21,7 @@ const dread = [
   [49, 73.42, 116.54, 138.59],
   [46.25, 69.3, 110, 130.81],
   [55, 77.78, 130.81, 164.81],
+  [49, 73.42, 116.54, 155.56],
   [51.91, 77.78, 123.47, 155.56],
   [49, 73.42, 123.47, 146.83],
   [55, 82.41, 130.81, 164.81],
@@ -36,6 +38,7 @@ const air: Record<string, number>[] = [
   { fridge: 0.32, birds: 0.16 },
   { city: 0.75 },
   { buzz: 0.34 },
+  { crowd: 0.09, buzz: 0.1 },
   { typing: 0.7 },
   { crowd: 0.34, run: 0.95 },
   { fire: 0.6, night: 0.4 },
@@ -62,11 +65,13 @@ const cues: Cue[] = [
   [5, 0.29, "strike", { gain: 0.8 }],
   ...[0.33, 0.37, 0.41, 0.45].map((at, i): Cue => [5, at, "tom", { gain: 0.42, rate: 0.9 + i * 0.12 }]),
   [5, 0.62, "breaker", { gain: 0.9 }],
-  ...[0.26, 0.39, 0.52, 0.65, 0.78].flatMap((at): Cue[] => [0, 0.07, 0.15].map((after): Cue => [6, at, "key", { gain: 0.8, after, pan: 0.3, vary: 0.12 }])),
-  [7, 0.004, "pistol", { gain: 1, vary: 0 }],
-  ...[0.17, 0.35, 0.53].map((at): Cue => [7, at, "swish", { gain: 0.8 }]),
-  [7, 0.72, "ding", { gain: 0.5, vary: 0 }],
-  [8, 0.74, "ding", { gain: 0.45, rate: 0.75, vary: 0 }],
+  // Each poster lights up as the camera reaches it.
+  ...Array.from({ length: 11 }, (_, i): Cue => [6, 0.1 + i * 0.0815, "lamp", { gain: 0.5, pan: 0.3 }]),
+  ...[0.26, 0.39, 0.52, 0.65, 0.78].flatMap((at): Cue[] => [0, 0.07, 0.15].map((after): Cue => [7, at, "key", { gain: 0.8, after, pan: 0.3, vary: 0.12 }])),
+  [8, 0.004, "pistol", { gain: 1, vary: 0 }],
+  ...[0.17, 0.35, 0.53].map((at): Cue => [8, at, "swish", { gain: 0.8 }]),
+  [8, 0.72, "ding", { gain: 0.5, vary: 0 }],
+  [9, 0.74, "ding", { gain: 0.45, rate: 0.75, vary: 0 }],
 ];
 /** One sound per cut, matched to what the picture does. */
 const cuts: [string, Shot][][] = [
@@ -75,6 +80,7 @@ const cuts: [string, Shot][][] = [
   [["ice", { gain: 0.9 }]],
   [["slide", { gain: 0.7 }]],
   [["breaker", { gain: 0.9 }], ["shock", { gain: 0.5, after: 0.1 }]],
+  [["slide", { gain: 0.8, rate: 1.5 }], ["lamp", { gain: 0.7, after: 0.35 }]],
   [0, 1, 2, 3, 4, 5].map((i) => ["key", { gain: 0.6, after: i * 0.06, pan: i / 3 - 0.8, vary: 0.15 }]),
   [["whoosh", { gain: 1, rate: 0.8 }]],
   [["air", { gain: 0.8, rate: 0.6 }], ["boom", { gain: 0.35 }]],
@@ -123,7 +129,7 @@ export class Score {
   private air() {
     const { act } = this,
       here = { ...air[act] };
-    if (act === 7 && this.finished) {
+    if (act === 8 && this.finished) {
       here.run = 0;
       here.crowd = 1;
     }
@@ -159,7 +165,7 @@ export class Score {
     const cutting = cut > 0.04 && cut < 0.96;
     if (cutting && !this.cutting) for (const [name, options] of cuts[act] ?? []) play(name, options);
     this.cutting = cutting;
-    if (act === 7) {
+    if (act === 8) {
       pace("run", 0.9 + speed * 0.9);
       if (this.finished !== p > 0.72) {
         this.finished = p > 0.72;
