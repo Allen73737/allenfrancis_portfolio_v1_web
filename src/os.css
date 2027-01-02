@@ -221,7 +221,7 @@
 /* The strip: real frames, edge to edge. */
 .strip {
   display: grid;
-  grid-template-columns: repeat(9, minmax(0, 1fr));
+  grid-template-columns: repeat(10, minmax(0, 1fr));
   gap: 5px;
   flex: none;
   padding: 0 5px;
@@ -798,6 +798,8 @@
 }
 .os .phoneHero img {
   width: min(92%, 40dvh);
+  height: auto;
+  aspect-ratio: 1;
   margin: -5% 0 -3%;
   border-radius: 0;
 }

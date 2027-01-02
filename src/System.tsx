@@ -538,7 +538,7 @@ export function MobileHome({ launch }: { launch: Launch }) {
         <section>
           <button className="phoneHero" onClick={() => s.watch()}>
             <b>Allen Francis</b>
-            <img src={`${import.meta.env.BASE_URL}robot.webp`} alt="" />
+            <img src={`${import.meta.env.BASE_URL}robot.webp`} alt="" width="1100" height="1100" />
             <span>
               <Icon name="play" size={17} /> Watch the film
             </span>
